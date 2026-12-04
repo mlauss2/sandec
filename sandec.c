@@ -6082,12 +6082,12 @@ int sandec_init(void **ctxout)
 	}
 
 #ifdef SANDEC_DEBUG
-	ctx->dbg_buf = malloc(8192);
-	if (!ctx->dbg_buf)
-		return 101;
-	memset(ctx->dbg_buf, 0, 8192);
-	ctx->dbg_size = 8192;
+	ctx->dbg_size = 16384;
 	ctx->dbg_ptr = 0;
+	ctx->dbg_buf = malloc(ctx->dbg_size);
+	if (!ctx->dbg_buf)
+		ctx->dbg_size = 0;
+	memset(ctx->dbg_buf, 0, ctx->dbg_size);
 #endif
 
 	/* set to error state initially until a valid file has been opened */
