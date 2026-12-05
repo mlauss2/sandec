@@ -21,7 +21,6 @@ with an SDL3-based player application to demonstrate library use.
   - Grim Fandango
   - Force Commander (need Zlib or unpack the .znm files)
   - Mortimer and the Riddles of the Medallion
-    - need to use "-m" switch in the player. See notes below.
 - player keyboard controls:
   - space to pause/unpause
   - f     to toggle fullscreen/windowed
@@ -62,10 +61,6 @@ with an SDL3-based player application to demonstrate library use.
 # Notes
 - Frame interpolation/framerate doubling
   It is now possible for all .ANM/.SAN files to double the framerate by using frame interpolation.  The videos are smoother/less choppy on pans, but this also generates visible ghosting, so it is disabled by default.
-- Mortimer and the Riddles of the Medallion
-  - Mortimer selectively uses upscaling on codec3/23/37 objects and also (mis-)uses codec3 (opaque) as 2x2-variant of codec1 (transparent). This cannot be reliably autodetected, so the decoder implements a "Mortimer-Mode", selected via "-m" player commandline switch.
-  - Decoding artifacts in the codec37 videos remain.
-  - Video/Audio are all possible combinations lumped together, filtered via (unsupported) SKIP chunks.
 - The following Tags won't be implemented:
   - TEXT: maybe later; this requires a lot of additional infrastructure to fully support, esp. font loading/parsing/fontstore handling (since some texts have commands to switch to another font, ...) which doesn't belong here.
   - LOAD: preload bits of another ANM/SAN, used in RA1/2 for branchpoints (i.e. fly left for easy, stay right for hard).
@@ -73,4 +68,4 @@ with an SDL3-based player application to demonstrate library use.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
 
-20261120
+20261205

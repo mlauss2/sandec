@@ -121,10 +121,10 @@ static inline uint32_t ua32(const uint8_t *p)
 #define FRME_MAX_SIZE	(4 << 20)
 
 /* ANIM maximum image size.
- * Derived from Mortimer's 384x242 2x2 upscaled gameplay videos.
+ * Derived from Mortimer's 384x288 2x2 upscaled gameplay videos.
  */
 #define FOBJ_MAXX	768
-#define FOBJ_MAXY	484
+#define FOBJ_MAXY	576
 
 /* sizes of various internal work buffers */
 #define SZ_IACT		(4096)
@@ -3201,7 +3201,7 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 	v1skip = le16_to_cpu(ua16(src + 10));	/* ANIMv1 version of SKIP chunk */
 	param2 = le16_to_cpu(ua16(src + 12));
 
-	__dbg(ctx, "     FOBJ c%2u  w/h %3u/%3u @ x/y %4d/%4d  p1/2 %02x/%04x(%d) v1skip %d  stor %d  af %04x\n", codec, w, h, left, top, param, param2, param2, v1skip, ctx->rt.to_store, anm_flags);
+	__dbg(ctx, "     FOBJ c%2u  w/h %3u/%3u @ x/y %4d/%4d  p1/2 %02x/%04x(%d) v1skip %d  stor %d  af %04x  M%d\n", codec, w, h, left, top, param, param2, param2, v1skip, ctx->rt.to_store, anm_flags, rt->mortimer);
 
 	/* ignore nonsensical dimensions in frames, happens with
 	 * some Full Throttle and RA2 videos.
@@ -3257,11 +3257,32 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 				rt->have_vdims = 1;
 			}
 		}
+		if (((wr == 384) && (hr == 288) && (codec == 37)) ||
+		    ((wr == 320) && (hr == 240) && (codec == 3))) {
+			/* mortimer gameplay video */
+			wr *= 2;
+			hr *= 2;
+			rt->have_vdims = 1;
+			rt->mortimer = 1;
+			__dbg(ctx, "      FOBJ MORTIMER 1 detected\n");
+		}
+
 		rt->pitch = _max(wr, rt->pitch);
 		if (!rt->fbsize || (wr > rt->bufw) || (hr > rt->bufh)) {
 			rt->bufw = _max(rt->bufw, wr);
 			rt->bufh = _max(rt->bufh, hr);
 			rt->fbsize = rt->bufw * rt->bufh * 1;
+		}
+	} else {
+		/* check for Mortimer story movies: They usually start out with a
+		 * 640x480 codec1 object, with 320x240 codec3 and codec37 objects
+		 * at later stages; but this catches not all of them.
+		 */
+		if (((codec == 37) || (codec == 3))
+		    && (wr == 320) && (hr == 240) && (rt->bufw == 640) && (rt->bufh == 480)
+		    && (left == 0) && (top == 0) && (rt->mortimer == 0)) {
+			__dbg(ctx, "      FOBJ MORTIMER 2 detected\n");
+			rt->mortimer = 1;
 		}
 	}
 
@@ -6231,7 +6252,7 @@ int sandec_set_params(void *sanctx, int16_t xres, int16_t yres, int8_t mortimerm
 		if (mortimermode != -1) {
 			if (mortimermode == 0) {
 				ctx->rt.mortimer = 0;
-			} else if ((ctx->rt.bufw == 768) && (ctx->rt.bufh == 484) && (mortimermode != 0)) {
+			} else if ((ctx->rt.bufw == 768) && (ctx->rt.bufh == 576) && (mortimermode != 0)) {
 				ctx->rt.mortimer = 1;
 			}
 		}

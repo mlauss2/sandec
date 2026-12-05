@@ -875,7 +875,7 @@ static int open_next_file(struct playpriv *p)
 		}
 
 		if (p->mortimermode) {
-			ret = sandec_set_params(p->sanctx, 768, 484, 1);
+			ret = sandec_set_params(p->sanctx, 768, 576, 1);
 			if (ret && p->verbose)
 				printf("Mortimer params failed: %d\n", ret);
 		}
