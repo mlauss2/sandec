@@ -5639,7 +5639,7 @@ static void sandec_free_memories(struct sanctx *ctx)
 	memset(&ctx->rt, 0, sizeof(struct sanrt));
 }
 
-static int sandec_alloc_msa(struct sanmsa **msa_out, uint8_t num_trks,
+static int sandec_alloc_msa(struct sanctx *ctx, uint8_t num_trks,
 			    uint32_t audminframes)
 {
 	struct sanmsa *msa;
@@ -5664,6 +5664,7 @@ static int sandec_alloc_msa(struct sanmsa **msa_out, uint8_t num_trks,
 	msa = (struct sanmsa *)m;
 	m += sizeof(struct sanmsa);
 
+	msa->ctx = ctx;
 	msa->numtrk = num_trks;
 	msa->audminframes = audminframes;
 
@@ -5676,7 +5677,7 @@ static int sandec_alloc_msa(struct sanmsa **msa_out, uint8_t num_trks,
 	msa->audrsb1 = (uint8_t *)m;	m += grsb;
 
 	atrk_init_volumes(msa);
-	*msa_out = msa;
+	ctx->msa = msa;
 	return 0;
 }
 
@@ -5846,9 +5847,8 @@ static int handle_AHDR(struct sanctx *ctx, uint32_t size)
 		audminframes = (((ctx->adestrate * 10) / 105) + 1) & ~1U;
 	}
 
-	if (sandec_alloc_msa(&ctx->msa, ATRK_MAX, audminframes))
+	if (sandec_alloc_msa(ctx, ATRK_MAX, audminframes))
 		return 14;
-	ctx->msa->ctx = ctx;
 	ctx->msa->srcrate = srate;
 	ctx->msa->destrate = ctx->adestrate;
 
@@ -5976,9 +5976,8 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 		return 4;
 
 	const uint32_t audminframes = (((srate * 10 * rt->framedur) / 1000000) + 1) & ~1U;
-	if (sandec_alloc_msa(&ctx->msa, 1, audminframes))
+	if (sandec_alloc_msa(ctx, 1, audminframes))
 		return 60;
-	ctx->msa->ctx = ctx;
 	ctx->msa->srcrate = srate;
 	ctx->msa->destrate = ctx->adestrate;
 
@@ -6164,7 +6163,7 @@ int sandec_open(void *sanctx, struct sanio *io)
 		if ((csz < 8) || (csz > (1 << 20))) {
 			goto out;
 		} else {
-			if (sandec_alloc_msa(&ctx->msa, 1, ATRK_DEST_RATE / 15))
+			if (sandec_alloc_msa(ctx, 1, ATRK_DEST_RATE / 15))
 				goto out;
 			if (csz > ATRK_DATSZ)
 				goto out;
