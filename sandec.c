@@ -202,8 +202,8 @@ struct sanatrk {
 	uint16_t trkid;		/* ID of this track			*/
 	uint16_t curridx;	/* index of the last PSAD chunk		*/
 	uint16_t maxidx;	/* expected highest PSAD chunk index	*/
-	uint16_t vol;		/* PSAD/iMUS stream volume		*/
-	int8_t pan;		/* PSAD stream pan			*/
+	int16_t vol;		/* PSAD/iMUS stream volume		*/
+	int16_t pan;		/* PSAD stream pan			*/
 	uint32_t playlen;	/* amount of bytes still to play	*/
 	uint32_t dstpavail;	/* frames in dest format still to play	*/
 	uint32_t af0;		/* 435af0 of the channel		*/
@@ -4079,10 +4079,10 @@ static void atrk_set_default_strk(struct sanatrk *atrk, uint32_t len)
 /* STRK script processor, called when a stream has run out of data to play. */
 static void atrk_process_strk(struct sanatrk *atrk)
 {
-	uint8_t *s, *r = &atrk->msa->sou_hooks[0xff];
+	uint8_t *s;
 	struct sanctx *ctx = atrk->msa->ctx;
 	uint32_t v1, v2, v3, v4;
-	int j;
+	int j, r;
 
 	__dbg(ctx, "       STRK(%d) sp/sz %d/%d\n", atrk->trkid, atrk->strkptr, atrk->strksz);
 	j = atrk->strksz - atrk->strkptr;
@@ -4091,9 +4091,10 @@ static void atrk_process_strk(struct sanatrk *atrk)
 		return;
 	}
 
+	r = 0;
 	do {
 		s = atrk->strk + atrk->strkptr;
-		__dbg(ctx, "       STRK(%d) cmd %d  dleft %d  reg %d | ", atrk->trkid, s[0], j, *r);
+		__dbg(ctx, "       STRK(%d) cmd %d  dleft %d  reg %d | ", atrk->trkid, s[0], j, r);
 		switch (s[0]) {
 		case 1:					/* set play offset + length */
 			if (j < 10)
@@ -4110,15 +4111,13 @@ static void atrk_process_strk(struct sanatrk *atrk)
 			if (j < 4)
 				goto out_err;
 
-			__dbg(ctx, " c3 s2/s3 %d/%d\n", s[2], s[3]);
+			__dbg(ctx, " c3 s2/s3 %d/%d (%02x | %d)\n", s[2], s[3], s[3], (int8_t)s[3]);
 			if (s[2] == 0xff) {
-				*r = s[3];
+				atrk->msa->sou_vol_global = s[3];
 			} else if (s[2] == 0xfe) {
-				if ((s[3] >= 0) && (s[3] < 128))
-					atrk->vol = s[3];
+				atrk->vol = (int8_t)s[3];
 			} else if (s[2] == 0xfd) {
-				if (((int8_t)s[3] > -128) && (s[3] < 128))
-					atrk->pan = s[3];
+				atrk->pan = (int8_t)s[3];
 			} else {
 				atrk->msa->sou_hooks[s[2]] = s[3];
 			}
@@ -4130,15 +4129,13 @@ static void atrk_process_strk(struct sanatrk *atrk)
 
 			__dbg(ctx, " c4 s2/s3 %d/%d\n", s[2], s[3]);
 			if (s[2] == 0xff) {
-				*r += (int8_t)s[3];	/* "register" */
+				ctx->msa->sou_vol_global += (int8_t)s[3];
 			} else if (s[2] == 0xfe) {
 				atrk->vol += (int8_t)s[3];
 				if (atrk->vol > ATRK_VOL_MAX)
 					atrk->vol = ATRK_VOL_MAX;
 			} else if (s[2] == 0xfd) {
 				atrk->pan += (int8_t)s[3];
-				if (atrk->pan & 0x80)
-					atrk->pan = 0;
 			} else {
 				atrk->msa->sou_hooks[s[2]] += (int8_t)s[3];
 			}
@@ -4168,25 +4165,31 @@ static void atrk_process_strk(struct sanatrk *atrk)
 				goto out_err;
 
 			/* gather params */
-			if (s[4] == 0xff) {
-				/* do nothing: *r = *r */
-			} else if (s[4] == 0xfe) {
-				*r = atrk->vol;
-			} else if (s[4] == 0xfd) {
-				*r = atrk->pan;
+			if (ctx->rt.version > 1) {
+				/* RA2+ */
+				if (s[4] == 0xff) {
+					r = ctx->msa->sou_vol_global;
+				} else if (s[4] == 0xfe) {
+					r = atrk->vol;
+				} else if (s[4] == 0xfd) {
+					r = atrk->pan;
+				} else {
+					r = atrk->msa->sou_hooks[s[4]];
+				}
 			} else {
-				*r = atrk->msa->sou_hooks[s[4]];
+				/* RA1 */
+				r = atrk->msa->sou_hooks[s[4]];
 			}
-			__dbg(ctx, " c%d s4/s5 %d/%d  r %d\n", s[0], s[4], s[5], *r);
+			__dbg(ctx, " c%d s4/s5 %d/%d  r %d\n", s[0], s[4], s[5], r);
 			/* execute logical op */
 			switch (s[0]) {
-			case 2:	 *r =((*r != 0) || (s[4] == 0)) ? 1 : 0; break;
-			case 8:  *r = (s[5] < *r) ? 1 : 0; break;
-			case 9:  *r = (*r < s[5]) ? 1 : 0; break;
-			case 10: *r = (*r == s[5]) ? 1 : 0; break;
-			case 11: *r = (*r == s[5]) ? 0 : 1; break;
+			case 2:	 r = ((r == 0) && (s[4] != 0)) ? 0 : 1; break;
+			case 8:  r = (s[5] < r) ? 1 : 0; break;
+			case 9:  r = (r < s[5]) ? 1 : 0; break;
+			case 10: r = (r == s[5]) ? 1 : 0; break;
+			case 11: r = (r != s[5]) ? 1 : 0; break;
 			}
-			if (*r == 0) {
+			if (r == 0) {
 				atrk->strkptr += s[1] + 2;
 			} else {
 				atrk->strkptr += (int16_t)be16_to_cpu(ua16(s + 2));
@@ -4542,17 +4545,22 @@ static int aud_mix_tracks(struct sanctx *ctx, void **dpt_out, uint32_t *dsz_out)
 			int vol = 0, pan = (atrk->flags & ATRK_1CH) ? atrk->pan : 0;
 
 			if (m == 0) {
-				vol = (atrk->vol * msa->sou_vol_sfx) >> 7;
+				vol = (atrk->vol * msa->sou_vol_sfx) / 127;
 			} else if (m == SAUD_FLAG_TRK_VOICE) {
-				vol = (atrk->vol * msa->sou_vol_voice) >> 7;
+				vol = (atrk->vol * msa->sou_vol_voice) / 127;
 			} else if (m == SAUD_FLAG_TRK_MUSIC) {
-				vol = (atrk->vol * msa->sou_vol_music) >> 7;
+				vol = (atrk->vol * msa->sou_vol_music) / 127;
 			}
-			vol = (vol * msa->sou_vol_global) >> 7;
+			vol = (vol * msa->sou_vol_global) / 127;
 			if (m == SAUD_FLAG_TRK_MUSIC)
-				vol = ((vol * msa->sou_vol_damp) >> 7) & 0xff;
+				vol = ((vol * msa->sou_vol_damp) / 127);
 
-			__dbg(ctx, "  - conv: tid %d  ml1 %d  ofs %d  v/p %d/%d\n", atrk->trkid, minlen1, dstlen, vol, pan);
+			__dbg(ctx, "  - conv: tid %d  ml1 %d  ofs %d  v/p %d/%d ", atrk->trkid, minlen1, dstlen, vol, pan);
+			if (vol < 0) {
+				vol = ((-vol * 32) + 63) / 127;
+				pan = 0;
+			}
+			__dbg(ctx, " v2/p2 %d/%d\n", vol, pan);
 
 			atrk_resample(atrk, trkobuf, minlen1);
 			aud_mixs16(dstptr, (uint8_t *)trkobuf, dstptr,
@@ -4899,9 +4907,10 @@ static void handle_SAUD(struct sanatrk *atrk, const uint16_t rate)
 
 static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t v1flag)
 {
-	uint32_t tid, idx, vol, pan, mid, flg;
 	struct sanmsa *msa = ctx->msa;
+	uint32_t tid, idx, mid, flg;
 	struct sanatrk *atrk;
+	int32_t pan, vol;
 
 	if (ctx->io->flags & SANDEC_FLAG_NO_AUDIO)
 		return;
@@ -4927,25 +4936,14 @@ static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t
 		idx = le16_to_cpu(ua16(src + 2));
 		mid = le16_to_cpu(ua16(src + 4));
 		flg = le16_to_cpu(ua16(src + 6));
-		vol = src[8];
-
-		if (vol > ATRK_VOL_MAX)
-			vol = ATRK_VOL_MAX;
-
-		/* RA2 mono sound supposed to be played on both channels.
-		 * used for the music mostly. Set pan to zero since the source
-		 * is expanded to both channels if necessary when read.
-		 */
-		if (src[9] == 0x80)
-			pan = 0;
-		else
-			pan = (int8_t)src[9];
+		vol = (int32_t)(int8_t)src[8];
+		pan = (int32_t)(int8_t)src[9];
 
 		src += 10;
 		size -= 10;
 	}
 
-	__dbg(ctx, "     PSAD sz %d t/i/m/v/p %d/%d/%d/%d/%d flg %08b\n", size, tid, idx, mid, vol, pan, flg);
+	__dbg(ctx, "     PSAD sz %d  t/i/m/v/p %d/%d/%d/%d/%d  flg %08b\n", size, tid, idx, mid, vol, pan, flg);
 	if (idx == 0) {
 		atrk = atrk_find_trkid(msa, tid, -1, 0, 0);
 		if (!atrk)
@@ -4969,8 +4967,14 @@ static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t
 	}
 
 	atrk->curridx = idx;
-	atrk->pan = pan;
-	atrk->vol = vol;
+	/* update volume and pan if they are within the accepted range */
+	if ((-1 < vol) && (vol < 128)) {
+		atrk->vol = vol;
+	}
+	if ((-0x80 < pan) && (pan < 0x80)) {
+		atrk->pan = pan;
+	}
+
 	if (atrk->state > STATE_BLOCKED) {
 		if ((int32_t)size > atrk->dataleft)
 			size = atrk->dataleft;
