@@ -267,7 +267,6 @@ struct sanrt {
 	uint16_t FRMEcnt;	/* 2 number of FRMEs in SAN		*/
 	uint16_t version;	/* 2 SAN version number			*/
 	uint8_t  have_vdims:1;	/* 1 we have valid video dimensions	*/
-	uint8_t  have_frame:1;	/* 1 we have a valid video frame	*/
 	uint8_t  can_ipol:1;	/* 1 frame interpolation possible       */
 	uint8_t  have_ipframe:1;/* 1 we have an interpolated frame      */
 	uint8_t  iactimus:2;	/* 1 is TheDig/IACT 8/0/0/x>0 is audio	*/
@@ -3303,7 +3302,6 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 	ret = fob_decode_render(ctx, rt->fbuf, src, size, xoff, yoff, anm_flags, 1, 0);
 
 	if (ret == 0) {
-		rt->have_frame = 1;
 		rt->last_fobj = src;
 		rt->last_fobj_size = size;
 	}
@@ -3693,7 +3691,6 @@ static void handle_BL16(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	}
 
 	rt->vbuf = rt->buf0;
-	rt->have_frame = 1;
 	rt->palette = NULL;
 	if (seq == rt->lastseq + 1)
 		c47_swap_bufs(ctx, newrot);
@@ -5352,8 +5349,6 @@ static int handle_FTCH(struct sanctx *ctx, uint32_t size, uint8_t *src, uint16_t
 	if (sz > 0 && sz <= ctx->rt.fbsize) {
 		ret = fob_decode_render(ctx, ctx->rt.fbuf, vb + 4, sz, xoff, yoff, anm_flags, 1, 0);
 	}
-	if (ret == 0)
-		ctx->rt.have_frame = 1;
 	return ret;
 }
 
@@ -5561,54 +5556,49 @@ static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outda
 			return 0;
 		}
 
-		if (ctx->rt.have_frame) {
-			/* if possible, interpolate a frame using the itable,
-			 * and queue that plus the decoded one.
-			 */
-			if (ctx->io->flags & SANDEC_FLAG_DO_FRAME_INTERPOLATION
-			    && rt->can_ipol) {
-				interpolate_frame(rt->buf5, rt->buf4, rt->vbuf,
-						  rt->itbl, rt->bufw, rt->bufh);
-				rt->have_ipframe = 1;
-				rt->can_ipol = 0;
-				memcpy(rt->buf4, rt->vbuf, rt->bufw * rt->bufh * 1);
-				outdata->vid_data = rt->buf5;
-				outdata->vid_size = rt->pitch * rt->bufh;
-				outdata->vid_xres = rt->bufw;
-				outdata->vid_yres = rt->bufh;
-				outdata->vid_pitch = rt->pitch;
-				outdata->pal = rt->palette;
-				outdata->frame_duration_us = rt->framedur / 2;
-				outdata->txtres = rt->subid;
-				__dbg(ctx, "IPOL FAKE frame\n");
-			} else {
-				outdata->vid_data = rt->vbuf;
-				outdata->vid_size = rt->pitch * rt->bufh;
-				outdata->vid_xres = rt->bufw;
-				outdata->vid_yres = rt->bufh;
-				outdata->vid_pitch = rt->pitch;
-				outdata->pal = rt->palette;
-				outdata->frame_duration_us = rt->framedur;
-				outdata->txtres = rt->subid;
+		/* if possible, interpolate a frame using the itable,
+		 * and queue that plus the decoded one.
+		 */
+		if (ctx->io->flags & SANDEC_FLAG_DO_FRAME_INTERPOLATION && rt->can_ipol) {
+			interpolate_frame(rt->buf5, rt->buf4, rt->vbuf,
+					  rt->itbl, rt->bufw, rt->bufh);
+			rt->have_ipframe = 1;
+			rt->can_ipol = 0;
+			memcpy(rt->buf4, rt->vbuf, rt->bufw * rt->bufh * 1);
+			outdata->vid_data = rt->buf5;
+			outdata->vid_size = rt->pitch * rt->bufh;
+			outdata->vid_xres = rt->bufw;
+			outdata->vid_yres = rt->bufh;
+			outdata->vid_pitch = rt->pitch;
+			outdata->pal = rt->palette;
+			outdata->frame_duration_us = rt->framedur / 2;
+			outdata->txtres = rt->subid;
+			__dbg(ctx, "IPOL FAKE frame\n");
+		} else {
+			outdata->vid_data = rt->vbuf;
+			outdata->vid_size = rt->pitch * rt->bufh;
+			outdata->vid_xres = rt->bufw;
+			outdata->vid_yres = rt->bufh;
+			outdata->vid_pitch = rt->pitch;
+			outdata->pal = rt->palette;
+			outdata->frame_duration_us = rt->framedur;
+			outdata->txtres = rt->subid;
 
-				/* save frame as possible interpolation source */
-				memcpy(rt->buf4, rt->vbuf, rt->bufw * rt->bufh * 1);
-			}
-
-			/* FADE (and VMSK) operate directly on VGA memory and
-			 * set anm_flag 0x8000 (via the anm_in_fade global variable)
-			 * to inhibit the blitter.  As long as FADE hasn't run,
-			 * copy the current final image to the fadebuf, which
-			 * acts as our VGA memory.  VMSK isn't used in any SAN
-			 * file therefore limit this copy to RA1 (ANIMv0/1).
-			 */
-			if ((rt->version < 2) && (rt->anm_in_fade == 0))
-				memcpy(rt->fadebuf, rt->vbuf, rt->bufw * rt->bufh * 1);
+			/* save frame as possible interpolation source */
+			memcpy(rt->buf4, rt->vbuf, rt->bufw * rt->bufh * 1);
 		}
 
+		/* FADE (and VMSK) operate directly on VGA memory and
+		 * set anm_flag 0x8000 (via the anm_in_fade global variable)
+		 * to inhibit the blitter.  As long as FADE hasn't run,
+		 * copy the current final image to the fadebuf, which
+		 * acts as our VGA memory.  VMSK isn't used in any SAN
+		 * file therefore limit this copy to RA1 (ANIMv0/1).
+		 */
+		if ((rt->version < 2) && (rt->anm_in_fade == 0))
+			memcpy(rt->fadebuf, rt->vbuf, rt->bufw * rt->bufh * 1);
 
 		rt->subid = 0;
-		rt->have_frame = 0;
 	}
 
 	return ret;
