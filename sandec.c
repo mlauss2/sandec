@@ -530,9 +530,9 @@ static void __dbgc(struct sanctx *ctx, char c)
 
 #else
 
-static void __dbg_clr(struct sanctx *ctx) { }
-static void __dbg(struct sanctx *ctx, const char *fmt, ...) { }
-static void __dbgc(struct sanctx *ctx, char c) { }
+static void __dbg_clr(struct sanctx *ctx) { (void)ctx; }
+static void __dbg(struct sanctx *ctx, const char *fmt, ...) { (void)ctx; (void)fmt; }
+static void __dbgc(struct sanctx *ctx, char c) { (void)ctx; (void)c; }
 
 #endif
 
@@ -2203,8 +2203,7 @@ static void codec23_2x2(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t
 		for (i = 0; i < 256; i++)
 			lut[i] = (i + param2) & 0xff;
 	} else {
-		for (i = 0; i < 256; i++)
-			lut[i] = ctx->c23lut[i];
+		memcpy(&lut[0], &ctx->c23lut[0], 256);
 	}
 
 	if ((size < 1) || ((yoff + h) * 2 <= 0) || (yoff * 2 >= my) || ((xoff + w) * 2 <= 0) || (xoff * 2 >= mx))
@@ -2416,6 +2415,7 @@ static void codec4_main(struct sanctx *ctx, uint8_t *dst, uint8_t *src,
 	uint32_t dstoff;
 	int i, j, k, l, bit, x, y;
 
+	(void)param;
 	c4t = ctx->c4tblparam & 0xff;
 	if (param2 > 0) {
 		if (size < param2 * 8)
@@ -2644,7 +2644,7 @@ static void codec1_flipx(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_
 					for (j = 0; j < rlen; j++) {
 						int draw_x = (xoff + w - 1) - (x_rel + j);
 						if (draw_x >= 0 && draw_x < mx)
-							dst[draw_y * ctx->rt.pitch + draw_x] = col;
+							*(dst + draw_y * ctx->rt.pitch + draw_x) = col;
 					}
 				}
 				x_rel += rlen;
@@ -2653,7 +2653,7 @@ static void codec1_flipx(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_
 					col = *src++;
 					int draw_x = (xoff + w - 1) - (x_rel + j);
 					if ((col || !transp) && draw_x >= 0 && draw_x < mx)
-						dst[draw_y * ctx->rt.pitch + draw_x] = col;
+						*(dst + draw_y * ctx->rt.pitch + draw_x) = col;
 				}
 				dlen -= rlen;
 				size -= rlen;
@@ -2712,7 +2712,7 @@ static void codec1_flipy(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_
 				for (j = 0; j < rlen; j++, x++) {
 					col = *src++;
 					if ((col || !transp) && x >= 0 && x < mx)
-						dst[draw_y * ctx->rt.pitch + x] = col;
+						*(dst + draw_y * ctx->rt.pitch + x) = col;
 				}
 				dlen -= rlen;
 				size -= rlen;
@@ -2757,7 +2757,7 @@ static void codec1_flipxy(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16
 					for (j = 0; j < rlen; j++) {
 						int draw_x = (xoff + w - 1) - (x_rel + j);
 						if (draw_x >= 0 && draw_x < mx)
-							dst[draw_y * ctx->rt.pitch + draw_x] = col;
+							*(dst + draw_y * ctx->rt.pitch + draw_x) = col;
 					}
 				}
 				x_rel += rlen;
@@ -2766,7 +2766,7 @@ static void codec1_flipxy(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16
 					col = *src++;
 					int draw_x = (xoff + w - 1) - (x_rel + j);
 					if ((col || !transp) && draw_x >= 0 && draw_x < mx)
-						dst[draw_y * ctx->rt.pitch + draw_x] = col;
+						*(dst + draw_y * ctx->rt.pitch + draw_x) = col;
 				}
 				dlen -= rlen;
 				size -= rlen;
@@ -3556,7 +3556,7 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 			for (i = 0; i < blksize; i++) {
 				ofs = i * stride;
 				for (j = 0; j < blksize; j++) {
-					*(uint16_t *)(dst + ofs + j*2) = c[!!(*pglyph++)];
+					*(uint16_t *)(dst + ofs + j*2) = c[(*pglyph++)];
 				}
 			}
 		}
@@ -4290,7 +4290,7 @@ static void atrk_reset_mixed(struct sanmsa *msa, int cleanup)
 	struct sanatrk *atrk;
 	for (int i = 0; i < msa->numtrk; i++) {
 		atrk = &(msa->atrk[i]);
-		if (cleanup && (atrk_bufbytes(atrk) == 0) && (atrk->dataleft == atrk->playlen)
+		if (cleanup && (atrk_bufbytes(atrk) == 0) && (atrk->dataleft == (int32_t)atrk->playlen)
 		    && (atrk->rdptr > 0) && (atrk->wrptr > 0)
 		    && (atrk->state == STATE_MIXABLE)) {
 			/* RA1 SEGA-CD: does sound data accounting a bit differently.
@@ -4531,7 +4531,7 @@ static int aud_mix_tracks(struct sanctx *ctx, void **dpt_out, uint32_t *dsz_out)
 		atrk_reset_mixed(msa, 0);
 		mixable = atrk_count_mixable(msa, &minlen1);
 		__dbg(ctx, " -- mixloop: mixable/dff/minlen1 %d/%d/%d\n", mixable, dff, minlen1);
-		if ((mixable < 1) || (minlen1 == -1))
+		if ((mixable < 1) || (minlen1 == (uint32_t)-1U))
 			break;
 
 		if (minlen1 > dff)
@@ -4720,7 +4720,7 @@ static int iact_audio_imuse(struct sanmsa *msa, uint32_t size, uint8_t *src,
 
 	if (atrk->state < STATE_BLOCKED)
 		return 1;
-	if (size > atrk->dataleft)
+	if ((int32_t)size > atrk->dataleft)	/* size is guaranteed to be <4MB */
 		size = atrk->dataleft;
 	atrk_read_pcmsrc(atrk, size, src);
 	if ((atrk->state < STATE_MIXABLE) &&
@@ -4800,7 +4800,7 @@ static void iact_audio_scaled(struct sanctx *ctx, uint32_t size, uint8_t *src)
 static void handle_IACT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
 	uint16_t p[7];
-	uint32_t s2;
+	uint32_t s2, p7;
 	int i, ret;
 
 	/* The IACT header is unstructured; the 8/46-type, which carries
@@ -4811,10 +4811,9 @@ static void handle_IACT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	for (i = 0, s2 = size; (i < 7) && (s2 > 1); i++, s2 -= 2)
 		p[i] = le16_to_cpu(*(uint16_t *)(src + (i<<1)));
 
-	{
-		const uint32_t p7 = le32_to_cpu(ua32(src + 14));
-		__dbg(ctx, "     IACT %5d  %5d  %5d  %5d  %5d  %5d  %5d %10u(%08x)\n", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p7, p7);
-	};
+	p7 = (s2 > 3) ? le32_to_cpu(ua32(src + 14)) : 0;
+
+	__dbg(ctx, "     IACT %5d  %5d  %5d  %5d  %5d  %5d  %5d %10u(%08x)\n", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p7, p7);
 
 	if (p[0] == 8 && p[1] == 46) {
 		if (size < 18)
@@ -4973,7 +4972,7 @@ static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t
 	atrk->pan = pan;
 	atrk->vol = vol;
 	if (atrk->state > STATE_BLOCKED) {
-		if (size > atrk->dataleft)
+		if ((int32_t)size > atrk->dataleft)
 			size = atrk->dataleft;
 	}
 	atrk_read_pcmsrc(atrk, size, src);
@@ -5008,7 +5007,7 @@ static int handle_IMA4(struct sanctx *ctx, uint32_t size, uint8_t *src,
 	size -= 3;
 	i = 0;
 	/* this is IMA ADPCM QT */
-	while ((size > 0) && (i < samples)) {
+	while ((size > 0) && (samples--)) {
 		if (nibsel == 0) {
 			if (size < 1)
 				break;
@@ -5056,12 +5055,12 @@ static int handle_IMA4(struct sanctx *ctx, uint32_t size, uint8_t *src,
 
 static int handle_VIMA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
-	int i, j, v1, data, ch, inbits, numbits, bitsize;
+	int i, v1, data, ch, inbits, numbits, bitsize;
 	struct sanatrk *atrk = &(ctx->msa->atrk[0]);
 	int  hibit, lobits, tblidx, idx2, delt;
 	int16_t startdata[2], *dst;
 	uint8_t startpos[2];
-	uint32_t samples, sig;
+	uint32_t samples, sig, j;
 
 	if (size < 16)
 		return 86;
@@ -5233,6 +5232,7 @@ static void handle_TRES(struct sanctx *ctx, uint32_t size, uint8_t *src)
 
 static void handle_STOR(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
+	(void)size;
 	/* STOR stores the next FOBJ to the anm_overlay_buf, to be replayed
 	 * later.  The SMUSH engines can store all objects except IACT, but on
 	 * FTCH the data is only passed to fob_decode_render() so we just store
@@ -5413,9 +5413,13 @@ static void handle_SKIP(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
 	uint16_t v1, v2;
 
-	v1 = le16_to_cpu(*(uint16_t *)(src + 0));
-	v2 = le16_to_cpu(*(uint16_t *)(src + 2));
-	__dbg(ctx, "     SKIP %d/%d\n", v1, v2);
+	if (size >= 4) {
+		v1 = le16_to_cpu(*(uint16_t *)(src + 0));
+		v2 = le16_to_cpu(*(uint16_t *)(src + 2));
+		__dbg(ctx, "     SKIP %d/%d\n", v1, v2);
+	} else {
+		__dbg(ctx, "     SKIP SIZE ERROR: %d\n", size);
+	}
 }
 
 static void handle_GAME(struct sanctx *ctx, uint32_t size, uint8_t *src)

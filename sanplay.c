@@ -429,7 +429,7 @@ static void render_debug_text(struct playpriv *p, uint16_t dispw, uint16_t disph
 	SDL_SetRenderLogicalPresentation(p->ren, dispw, disph, rmodes[p->renmode]);
 }
 
-static int format_status(struct playpriv *p, char *buf, size_t sz)
+static int format_status(struct playpriv *p, char *buf, int sz)
 {
 	int gx, len, extra;
 	char tbuf[32];
