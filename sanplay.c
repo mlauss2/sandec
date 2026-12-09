@@ -110,13 +110,17 @@ struct playpriv {
 	uint64_t dec_us;
 };
 
+/* make PIXELART the default, since it looks *MUCH* better in fullscreen
+ * (i.e. non-linear scaling).  Esp noticeable with the chessboard-pattern back-
+ * ground in many videos of "Making Magic" on my hidpi laptop display/radeon igpu.
+ */
 #define SMODES_CNT	3
 static const SDL_ScaleMode smodes[SMODES_CNT] = {
+	SDL_SCALEMODE_PIXELART,
 	SDL_SCALEMODE_NEAREST,
-	SDL_SCALEMODE_LINEAR,
-	SDL_SCALEMODE_PIXELART
+	SDL_SCALEMODE_LINEAR
 };
-static const char smodes_c[SMODES_CNT] = { 'N', 'L', 'P' };
+static const char smodes_c[SMODES_CNT] = { 'P', 'N', 'L' };
 
 /* selectable grays for the grid */
 static const SDL_Color grid_colors[5] = {
