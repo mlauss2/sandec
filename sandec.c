@@ -54,17 +54,60 @@
 
 #endif
 
-/* bytewise read an unaligned 16bit value from memory */
-static inline uint16_t ua16(const uint8_t *p)
+/* read an unaligned LE 16bit value from memory */
+static inline uint16_t __uale16(const uint8_t *p)
 {
-	return p[0] | (p[1] << 8);
+	uint16_t v;
+	memcpy(&v, p, 2);
+	return le16_to_cpu(v);
 }
 
-/* bytewise read an unaligned 32bit value from memory */
-static inline uint32_t ua32(const uint8_t *p)
+/* read an unaligned LE 32bit value from memory */
+static inline uint32_t __uale32(const uint8_t *p)
 {
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-		((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+	uint32_t v;
+	memcpy(&v, p, 4);
+	return le32_to_cpu(v);
+}
+
+/* read an unaligned BE 16bit value from memory */
+static inline uint16_t __uabe16(const uint8_t *p)
+{
+	uint16_t v;
+	memcpy(&v, p, 2);
+	return be16_to_cpu(v);
+}
+
+/* read an unaligned BE 32bit value from memory */
+static inline uint32_t __uabe32(const uint8_t *p)
+{
+	uint32_t v;
+	memcpy(&v, p, 4);
+	return be32_to_cpu(v);
+}
+
+/* read an aligned 16bit LE value from memory */
+static inline uint16_t __ale16(const uint8_t *p)
+{
+	return le16_to_cpu(*(uint16_t *)p);
+}
+
+/* read an aligned 16bit BE value from memory */
+static inline uint16_t __abe16(const uint8_t *p)
+{
+	return be16_to_cpu(*(uint16_t *)p);
+}
+
+/* read an aligned 32bit LE value from memory */
+static inline uint32_t __ale32(const uint8_t *p)
+{
+	return le32_to_cpu(*(uint32_t *)p);
+}
+
+/* read an aligned 32bit BE value from memory */
+static inline uint32_t __abe32(const uint8_t *p)
+{
+	return be32_to_cpu(*(uint32_t *)p);
 }
 
 /* chunk identifiers LE */
@@ -1388,12 +1431,12 @@ static int codec47(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w, 
 	if (size < 26)
 		return -60;
 
-	seq =    le16_to_cpu(*(uint16_t *)(src + 0));
+	seq =    __ale16(src + 0);
 	comp =   src[2];
 	newrot = src[3];
 	flag =   src[4];
-	coltbl = src + 8;	/* codebook 4 colors */
-	decsize  = le32_to_cpu(ua32(src + 14));	/* decoded (raw frame) size */
+	coltbl = src + 8;		/* codebook 4 colors */
+	decsize  = __uale32(src + 14);	/* decoded (raw frame) size */
 
 	__dbg(ctx, "       C47   w/h/x/y %3d/%3d/%3d/%3d  s %d  c/r/s/d/f %d/%d/%d/%d/%02x\n", w, h, xoff, yoff, size, comp, newrot, seq, decsize, flag);
 
@@ -1518,7 +1561,8 @@ static int codec48_comp3(const uint8_t * __restrict src, uint8_t * __restrict ds
 				{
 				if (size < 2)
 					return 1;
-				const int16_t mvofs = le16_to_cpu(ua16(src)); src += 2;
+				const int16_t mvofs = (int16_t)__uale16(src);
+				src += 2;
 				for (i = 0; i < 8; i++) {
 					ofs = w * i + n;
 					for (k = 0; k < 8; k++)
@@ -1574,7 +1618,8 @@ static int codec48_comp3(const uint8_t * __restrict src, uint8_t * __restrict ds
 					return 1;
 				for (i = 0; i < 8; i += 4) {			/* 2 */
 					for (k = 0; k < 8; k += 4) {		/* 2 */
-						const int16_t mvofs = le16_to_cpu(ua16(src)); src += 2;
+						const int16_t mvofs = (int16_t)__uale16(src);
+						src += 2;
 						for (j = 0; j < 4; j++) {	/* 4 */
 							ofs = (w * (j + i)) + k + n;
 							for (l = 0; l < 4; l++)
@@ -1613,7 +1658,8 @@ static int codec48_comp3(const uint8_t * __restrict src, uint8_t * __restrict ds
 				for (i = 0; i < 8; i += 2) {				/* 4 */
 					for (j = 0; j < 8; j += 2) {			/* 4 */
 						ofs = w * i + j + n;
-						const int16_t mvofs = le16_to_cpu(ua16(src)); src += 2;
+						const int16_t mvofs = (int16_t)__uale16(src);
+						src += 2;
 						for (l = 0; l < 2; l++) {
 							*(dst + ofs + l + 0) = *(db + ofs + l + 0 + mvofs);
 							*(dst + ofs + l + w) = *(db + ofs + l + w + mvofs);
@@ -1665,14 +1711,14 @@ static int codec48(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w,
 	if (src[1] != 1)	/* mvec table variant, always 1 with MotS */
 		return -22;
 
-	seq = le16_to_cpu(*(uint16_t*)(src + 2));
+	seq = __ale16(src + 2);
 
 	/* decsize is the size of the raw frame aligned to 8x8 blocks
 	 * when seq == 0, otherwise it's identical to pktsize, which
 	 * indicates the number of bytes in the datastream for this packet.
 	 */
-	decsize = le32_to_cpu(ua32(src + 4));
-	pktsize = le32_to_cpu(ua32(src + 8));
+	decsize = __uale32(src + 4);
+	pktsize = __uale32(src + 8);
 	flag =	src[12];
 	/* known flag values:
 	 * 0x01: skip decoding of comp3 if sequence number is odd and 0x10 is not set.
@@ -1941,8 +1987,8 @@ static int codec37(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w,
 	mvidx = src[1];
 	if (mvidx > 2)
 		return -21;
-	seq = le16_to_cpu(*(uint16_t *)(src + 2));
-	decsize = le32_to_cpu(ua32(src + 4));
+	seq = __ale16(src + 2);
+	decsize = __uale32(src + 4);
 	flag = src[12];
 
 	__dbg(ctx, "       C37   w/h/x/y %3d/%3d/%3d/%3d  s %d  c/m/s/d/f %d/%d/%d/%d/%02x  m%d\n", w, h, xoff, yoff, size, comp, mvidx, seq, decsize, flag, ctx->rt.mortimer);
@@ -2006,7 +2052,7 @@ static void codec45(struct sanctx *ctx, uint8_t *dst_in, uint8_t *src, uint16_t 
 {
 	uint8_t *pal = ctx->c45tbl1, *rgb2pal = ctx->c45tbl2, *dst;
 	const uint16_t pitch = ctx->rt.pitch;
-	unsigned int seq, c1, c2, r, g, b;
+	unsigned int c1, c2, r, g, b;
 	int i, runlen;
 
 	__dbg(ctx, "       C45   w/h/x/y %3d/%3d/%3d/%3d  s/p/p2 %6d/%d/%d\n", w, h, xoff, yoff, size, param, param2);
@@ -2025,10 +2071,9 @@ static void codec45(struct sanctx *ctx, uint8_t *dst_in, uint8_t *src, uint16_t 
 	if ((size < 6) || (src[4] != 1))
 		return;
 
-	seq = *(uint16_t *)(src + 2);
 	src += 6;
 	size -= 6;
-	if (seq == 0) {
+	if (0 == __ale16(src - 4)) {	/* seq 0: palette data follows */
 		if (size < 0x300)
 			return;
 		memcpy(pal, src, 0x300);
@@ -2049,7 +2094,7 @@ static void codec45(struct sanctx *ctx, uint8_t *dst_in, uint8_t *src, uint16_t 
 		return;
 
 	while (size > 3) {
-		xoff += le16_to_cpu(*(int16_t *)(src + 0));
+		xoff += (int16_t)__ale16(src + 0);
 		src += 2;
 		yoff += *src++;
 		runlen = *src++;
@@ -2121,7 +2166,7 @@ static void codec23(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 	if (yoff < 0) {
 		y = -yoff;
 		while (y-- && size > 1) {
-			ls = le16_to_cpu(ua16(src));
+			ls = __uale16(src);
 			size -= 2;
 			if (size < ls)
 				return;
@@ -2134,7 +2179,7 @@ static void codec23(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 
 	y = yoff;
 	for (; (size > 1) && (h > 0) && (y < my); h--, y++) {
-		ls = le16_to_cpu(ua16(src));
+		ls = __uale16(src);
 		src += 2;
 		size -= 2;
 		skip = 1;
@@ -2212,7 +2257,7 @@ static void codec23_2x2(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t
 	if (yoff < 0) {
 		y = -yoff;
 		while (y-- && size > 1) {
-			ls = le16_to_cpu(ua16(src));
+			ls = __uale16(src);
 			size -= 2;
 			if (size < ls)
 				return;
@@ -2225,7 +2270,7 @@ static void codec23_2x2(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t
 
 	y = yoff;
 	for (; (size > 1) && (h > 0) && (y * 2 < my); h--, y++) {
-		ls = le16_to_cpu(ua16(src));
+		ls = __uale16(src);
 		src += 2;
 		size -= 2;
 		if (size < ls)
@@ -2298,7 +2343,7 @@ static void codec44(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 	y = yoff;
 	for (; (size > 2) && (h > 0) && (y < my); y++, h--) {
 		src = nsrc;
-		ls = le16_to_cpu(ua16(src));
+		ls = __uale16(src);
 		src += 2;
 		size -= 2;
 		nsrc = src + ls;
@@ -2311,7 +2356,7 @@ static void codec44(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 		skip = 1;
 		pc = xoff;
 		while ((size > 1) && (ls > 1) && (pc <= (w + xoff))) {
-			j = le16_to_cpu(ua16(src));
+			j = __uale16(src);
 			src += 2;
 			size -= 2;
 			ls -= 2;
@@ -2349,7 +2394,7 @@ static void codec21(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 	y = yoff;
 	for (; (size > 2) && (h > 0) && (y < my); y++, h--) {
 		src = nsrc;
-		ls = le16_to_cpu(ua16(src));
+		ls = __uale16(src);
 		src += 2;
 		size -= 2;
 		nsrc = src + ls;
@@ -2362,7 +2407,7 @@ static void codec21(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 		skip = 1;
 		pc = xoff;
 		while ((size > 1) && (ls > 1) && (pc <= (w + xoff))) {
-			j = le16_to_cpu(ua16(src));
+			j = __uale16(src);
 			src += 2;
 			size -= 2;
 			ls -= 2;
@@ -2531,7 +2576,7 @@ static void codec1(struct sanctx *ctx, uint8_t *dst_in, uint8_t *src, uint16_t w
 	if (yoff < 0) {
 		y = -yoff;
 		while (y-- && size > 1) {
-			dlen = le16_to_cpu(ua16(src));
+			dlen = __uale16(src);
 			size -= 2;
 			if (size < dlen)
 				return;
@@ -2544,7 +2589,7 @@ static void codec1(struct sanctx *ctx, uint8_t *dst_in, uint8_t *src, uint16_t w
 
 	y = yoff;
 	for (; (size > 1) && (h > 0) && (y < my); h--, y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2;
 		size -= 2;
 		x = xoff;
@@ -2618,7 +2663,7 @@ static void codec1_flipx(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_
 	__dbg(ctx, "       C 1x  w/h/x/y %3d/%3d/%3d/%3d  s/p %6d/%d\n", w, h, xoff, yoff, size, transp);
 
 	for (y = 0; (size > 1) && (y < h); y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2;
 		size -= 2;
 		int draw_y = yoff + y;
@@ -2673,7 +2718,7 @@ static void codec1_flipy(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_
 	__dbg(ctx, "       C 1y  w/h/x/y %3d/%3d/%3d/%3d  s/p %6d/%d\n", w, h, xoff, yoff, size, transp);
 
 	for (y = 0; (size > 1) && (y < h); y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2; size -= 2;
 		int draw_y = (yoff + h - 1) - y;
 
@@ -2731,7 +2776,7 @@ static void codec1_flipxy(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16
 	__dbg(ctx, "       C 1xy w/h/x/y %3d/%3d/%3d/%3d  s/p %6d/%d\n", w, h, xoff, yoff, size, transp);
 
 	for (y = 0; (size > 1) && (y < h); y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2;
 		size -= 2;
 		int draw_y = (yoff + h - 1) - y;
@@ -2791,7 +2836,7 @@ static void codec1_2x2(struct sanctx *ctx, uint8_t *dst, uint8_t *src,
 			return;
 		fobh -= yoff;
 		while (yoff--)
-			src += 2 + le16_to_cpu(ua16(src));
+			src += 2 + __uale16(src);
 	}
 
 	int16_t bo = yoff + fobh - ctx->rt.bufh;
@@ -2819,7 +2864,7 @@ static void codec1_2x2(struct sanctx *ctx, uint8_t *dst, uint8_t *src,
 
 	dst += (yoff * stride * 2) + (xoff * 2);
 	for (uint16_t y = 0; y < fobh; y++) {
-		uint16_t dlen = le16_to_cpu(ua16(src));
+		uint16_t dlen = __uale16(src);
 		const uint8_t *src2 = src + 2;
 		src += 2 + dlen;
 
@@ -2911,7 +2956,7 @@ static void codec2(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 
 	/* ASSAULT.EXE 110f8 */
 	while (size > 3) {
-		xoff += (int16_t)le16_to_cpu(ua16(src));
+		xoff += (int16_t)__uale16(src);
 		yoff += (int8_t)src[2];
 		if (xoff >= 0 && yoff >= 0 && xoff < maxx && yoff < maxy) {
 			*(dst + xoff + yoff * pitch) = src[3];
@@ -2937,7 +2982,7 @@ static void codec31(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 	if (yoff < 0) {
 		y = -yoff;
 		while (y-- && size > 1) {
-			dlen = le16_to_cpu(ua16(src));
+			dlen = __uale16(src);
 			size -= 2;
 			if (size < dlen)
 				return;
@@ -2950,7 +2995,7 @@ static void codec31(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16_t w,
 
 	y = yoff;
 	for (; (size > 1) && (h > 0) && (y < my); h--, y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2;
 		size -= 2;
 		x = xoff;
@@ -3012,7 +3057,7 @@ static void codec31_flipx(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16
 	if (yoff < 0) {
 		y = -yoff;
 		while (y-- && size > 1) {
-			dlen = le16_to_cpu(ua16(src));
+			dlen = __uale16(src);
 			size -= 2;
 			if (size < dlen)
 				return;
@@ -3025,7 +3070,7 @@ static void codec31_flipx(struct sanctx *ctx, uint8_t *dst, uint8_t *src, uint16
 
 	y = yoff;
 	for (; (size > 1) && (h > 0) && (y < my); h--, y++) {
-		dlen = le16_to_cpu(ua16(src));
+		dlen = __uale16(src);
 		src += 2;
 		size -= 2;
 		x = xoff + w - 1;
@@ -3090,11 +3135,11 @@ static int fob_decode_render(struct sanctx *ctx, uint8_t *dst, uint8_t *src,
 
 	codec  = src[0];
 	param  = src[1];
-	left   = le16_to_cpu(ua16(src + 2));
-	top    = le16_to_cpu(ua16(src + 4));
-	fobw   = le16_to_cpu(ua16(src + 6));
-	fobh   = le16_to_cpu(ua16(src + 8));
-	param2 = le16_to_cpu(ua16(src + 12));
+	left   = __uale16(src + 2);
+	top    = __uale16(src + 4);
+	fobw   = __uale16(src + 6);
+	fobh   = __uale16(src + 8);
+	param2 = __uale16(src + 12);
 
 	if ((anm_flags & ANM_FLAG_IGN_FOB_OFS) == 0) {
 		xoff += left;
@@ -3193,12 +3238,12 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 	/* FOBJ header 14 bytes */
 	codec = src[0];
 	param = src[1];
-	left = le16_to_cpu(ua16(src + 2));
-	top  = le16_to_cpu(ua16(src + 4));
-	w = wr = le16_to_cpu(ua16(src + 6));
-	h = hr = le16_to_cpu(ua16(src + 8));
-	v1skip = le16_to_cpu(ua16(src + 10));	/* ANIMv1 version of SKIP chunk */
-	param2 = le16_to_cpu(ua16(src + 12));
+	left = __uale16(src + 2);
+	top  = __uale16(src + 4);
+	w = wr = __uale16(src + 6);
+	h = hr = __uale16(src + 8);
+	v1skip = __uale16(src + 10);	/* ANIMv1 version of SKIP chunk */
+	param2 = __uale16(src + 12);
 
 	__dbg(ctx, "     FOBJ c%2u  w/h %3u/%3u @ x/y %4d/%4d  p1/2 %02x/%04x(%d) v1skip %d  stor %d  af %04x  M%d\n", codec, w, h, left, top, param, param2, param2, v1skip, ctx->rt.to_store, anm_flags, rt->mortimer);
 
@@ -3407,7 +3452,7 @@ static void bl16_comp1(uint16_t *dst, uint8_t *src, const uint16_t w, const uint
 		hh = (h + 1) >> 1;
 		dst1 = ((uint8_t *)dst) + stride;
 		while (hh--) {
-			c1 = le16_to_cpu(*(uint16_t *)src);
+			c1 = __ale16(src);
 			src += 2;
 			*(uint16_t *)(dst1 + 0) = c1;	/* first 2 pixels in row */
 			*(uint16_t *)(dst1 + 2) = c1;
@@ -3415,7 +3460,7 @@ static void bl16_comp1(uint16_t *dst, uint8_t *src, const uint16_t w, const uint
 			if (w - 2 > 0) {
 				hw = (w - 1) >> 1;
 				while (--hw) {
-					c2 = le16_to_cpu(*(uint16_t *)src);
+					c2 = __ale16(src);
 					src += 2;
 					*(uint16_t *)dst2 = bl16_c7_avg_col(c1, c2);
 					dst2 += 2;
@@ -3459,13 +3504,13 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 	switch (opc) {
 	case 0xff:
 		if (blksize == 2) {
-			*(uint16_t *)(dst + 0      + 0) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + 0      + 0) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + 0      + 2) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + 0      + 2) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + stride + 0) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + stride + 0) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + stride + 2) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + stride + 2) = __uale16(src);
 			src += 2;
 		} else {
 			src = bl16_block(src, dst, db1, db2, tbl1, tbl2,
@@ -3483,7 +3528,7 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 		break;
 	case 0xfe:
 		/* fill a block with a color value from the stream */
-		c[0] = le16_to_cpu(ua16(src));
+		c[0] = __uale16(src);
 		src += 2;
 		for (i = 0; i < blksize; i++) {
 			ofs = i * stride;
@@ -3517,19 +3562,19 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 		break;
 	case 0xf8:
 		if (blksize == 2) {
-			*(uint16_t *)(dst + 0      + 0) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + 0      + 0) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + 0      + 2) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + 0      + 2) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + stride + 0) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + stride + 0) = __uale16(src);
 			src += 2;
-			*(uint16_t *)(dst + stride + 2) = le16_to_cpu(ua16(src));
+			*(uint16_t *)(dst + stride + 2) = __uale16(src);
 			src += 2;
 		} else {
 			opc = *src++;
-			c[1] = le16_to_cpu(ua16(src));
+			c[1] = __uale16(src);
 			src += 2;
-			c[0] = le16_to_cpu(ua16(src));
+			c[0] = __uale16(src);
 			src += 2;
 			pglyph = (blksize == 8) ? ctx->c47_glyph8x8[opc] : ctx->c47_glyph4x4[opc];
 			for (i = 0; i < blksize; i++) {
@@ -3568,7 +3613,7 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 		}
 		break;
 	case 0xf5:	/* copy from db2, mvec from source */
-		o2 = le16_to_cpu((int16_t)ua16(src));
+		o2 = (int16_t)__uale16(src);
 		src += 2;
 		mvofs = o2 * 2;  /* since stride = w*2 */
 		for (i = 0; i < blksize; i++) {
@@ -3594,7 +3639,7 @@ static uint8_t* bl16_block(uint8_t *src, uint8_t *dst, uint8_t *db1, uint8_t *db
 		mvofs = (c47_mv[opc][1] * w + c47_mv[opc][0]);	/* not overflowing */
 		uint16_t u16 = (uint16_t)mvofs;			/* truncate, no UB */
 		int16_t i16 = (int16_t)u16;
-		mvofs = i16 * 2;
+		mvofs = i16 * 2;				/* 16-bit pixels */
 		for (i = 0; i < blksize; i++) {
 			ofs = i * stride;
 			for (j = 0; j < blksize; j++) {
@@ -3649,14 +3694,14 @@ static void handle_BL16(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	db1 = (uint16_t *)rt->buf1;
 	db2 = (uint16_t *)rt->buf2;
 
-	width  = le16_to_cpu(*(uint16_t *)(src + 8));
-	height = le16_to_cpu(*(uint16_t *)(src + 12));
-	seq    = le16_to_cpu(*(uint16_t *)(src + 16));
+	width  = __ale16(src + 8);
+	height = __ale16(src + 12);
+	seq    = __ale16(src + 16);
 	codec  = src[18];
 	newrot = src[19];
 	tbl1 = (uint16_t *)(src + 24);
-	bgc = le16_to_cpu(*(uint16_t *)(src + 32));
-	decsize = le32_to_cpu(*(uint32_t *)(src + 36));
+	bgc = __ale16(src + 32);
+	decsize = __ale32(src + 36);
 	tbl2 = (uint16_t *)(src + 40);
 
 	if (seq == 0) {
@@ -3675,7 +3720,7 @@ static void handle_BL16(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	size -= 0x230;
 	switch (codec) {
 	case 0: for (i = 0; i < width * height; i++, src += 2)
-			*dst++ = le16_to_cpu(*(uint16_t *)src);
+			*dst++ = __ale16(src);
 		break;
 	case 1: bl16_comp1(dst, src, width, height); break;
 	case 2: if (seq == rt->lastseq + 1)
@@ -3721,7 +3766,7 @@ static void handle_XPAL(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	if (size < 4)
 		return;
 
-	cmd = be16_to_cpu(*(uint16_t *)(src + 2));
+	cmd = __abe16(src + 2);
 	src += 4;
 
 	if (cmd == 0 || cmd == 2) {
@@ -3734,9 +3779,9 @@ static void handle_XPAL(struct sanctx *ctx, uint32_t size, uint8_t *src)
 			return;
 
 		for (i = 0; i < 768; i += 3) {
-			dp[i + 0] = le16_to_cpu(*(int16_t *)(src + 0));
-			dp[i + 1] = le16_to_cpu(*(int16_t *)(src + 2));
-			dp[i + 2] = le16_to_cpu(*(int16_t *)(src + 4));
+			dp[i + 0] = __ale16(src + 0);
+			dp[i + 1] = __ale16(src + 2);
+			dp[i + 2] = __ale16(src + 4);
 			src += 6;
 			sp[i + 0] = ((*pal >>  0) & 0xff) << 7;
 			sp[i + 1] = ((*pal >>  8) & 0xff) << 7;
@@ -4097,8 +4142,8 @@ static void atrk_process_strk(struct sanatrk *atrk)
 			if (j < 10)
 				goto out_err;
 
-			v1 = be32_to_cpu(ua32(s + 2 + 0));
-			v2 = be32_to_cpu(ua32(s + 2 + 4));
+			v1 = __uabe32(s + 2 + 0);
+			v2 = __uabe32(s + 2 + 4);
 			__dbg(ctx, " c1 v1/v2 %d/%d\n", v1, v2);
 			atrk_set_playpos(atrk, v1, v2);
 			atrk->strkptr += s[1] + 2;
@@ -4142,9 +4187,9 @@ static void atrk_process_strk(struct sanatrk *atrk)
 			if (j < 14)
 				goto out_err;
 
-			v1 = be32_to_cpu(ua32(s + 2 + 0));
-			v2 = be32_to_cpu(ua32(s + 2 + 4));
-			v3 = be32_to_cpu(ua32(s + 2 + 8));
+			v1 = __uabe32(s + 2 + 0);
+			v2 = __uabe32(s + 2 + 4);
+			v3 = __uabe32(s + 2 + 8);
 			__dbg(ctx, " c6 v1/v2/v3 %d/%d/%d\n", v1, v2, v3);
 			if ((v3 < 1000) || (v3 > 48000))
 				goto out_err;
@@ -4189,18 +4234,18 @@ static void atrk_process_strk(struct sanatrk *atrk)
 			if (r == 0) {
 				atrk->strkptr += s[1] + 2;
 			} else {
-				atrk->strkptr += (int16_t)be16_to_cpu(ua16(s + 2));
+				atrk->strkptr += (int16_t)__uabe16(s + 2);
 			}
 			break;
 		case 7:		/* XXX: not exactly sure yet */
 			if (j < 20)
 				goto out_err;
 
-			v1 = be32_to_cpu(ua32(s + 2 +  0));
-			v2 = be32_to_cpu(ua32(s + 2 +  4));
-			v3 = be32_to_cpu(ua32(s + 2 +  8));
-			v4 = be32_to_cpu(ua32(s + 2 + 12));
-			__dbg(ctx, " c7 v1/2/3/4 %d/%d/%d/%d  af0/4 %d/%d  j1/j2 %d/%d\n", v1, v2, v3, v4, atrk->af0, atrk->af4, s[1], (int16_t)be16_to_cpu(ua16(s + 2 + 16)));
+			v1 = __uabe32(s + 2 +  0);
+			v2 = __uabe32(s + 2 +  4);
+			v3 = __uabe32(s + 2 +  8);
+			v4 = __uabe32(s + 2 + 12);
+			__dbg(ctx, " c7 v1/2/3/4 %d/%d/%d/%d  af0/4 %d/%d  j1/j2 %d/%d\n", v1, v2, v3, v4, atrk->af0, atrk->af4, s[1], (int16_t)__uabe16(s + 2 + 16));
 			if ((v3 < 1000) || (v3 > 48000))
 				goto out_err;
 			/* SHELL.EXE 41cb5e+ */
@@ -4215,7 +4260,7 @@ static void atrk_process_strk(struct sanatrk *atrk)
 			atrk->af4 -= v4;
 			atrk->af0 += v4;
 			if (atrk->af4 == 0)
-				atrk->strkptr += (int16_t)be16_to_cpu(ua16(s + 2 + 16));
+				atrk->strkptr += (int16_t)__uabe16(s + 2 + 16);
 			else
 				atrk->strkptr += s[1] + 2;
 			goto out_ok;			/* DONE: playlen set */
@@ -4663,12 +4708,12 @@ static int iact_audio_imuse(struct sanmsa *msa, uint32_t size, uint8_t *src,
 	if (atrk->state == STATE_UNUSED) {
 		if (size < 24)
 			return 1;
-		cid = le32_to_cpu(ua32(src + 0));
+		cid = __uale32(src + 0);
 		if (cid != iMUS)
 			return 1;
 
-		cid = le32_to_cpu(ua32(src + 8));
-		mapsz = be32_to_cpu(ua32(src + 12));
+		cid = __uale32(src + 8);
+		mapsz = __uabe32(src + 12);
 
 		size -= 16;
 		src += 16;
@@ -4679,22 +4724,22 @@ static int iact_audio_imuse(struct sanmsa *msa, uint32_t size, uint8_t *src,
 		__dbg(ctx, "      ");
 		/* the MAP_ chunk again has a few subchuks, need the FRMT tag */
 		while (mapsz > 7 && size > 7) {
-			cid = le32_to_cpu(ua32(src + 0));
-			csz = be32_to_cpu(ua32(src + 4));
+			cid = __uale32(src + 0);
+			csz = __uabe32(src + 4);
 
 			size -= 8;
 			mapsz -= 8;
 			src += 8;
 
 			if (cid == FRMT) {
-				bits = be16_to_cpu(ua16(src + 10));
-				rate = be16_to_cpu(ua16(src + 14));
-				chnl = be16_to_cpu(ua16(src + 18));
+				bits = __uabe16(src + 10);
+				rate = __uabe16(src + 14);
+				chnl = __uabe16(src + 18);
 				__dbg(ctx, " FRMT r/b/c %d/%d/%d  ", rate, bits, chnl);
 			} else if (cid == REGN) {
-				__dbg(ctx, " REGN 1/2 %d/%d  ", be32_to_cpu(ua32(src + 0)), be32_to_cpu(ua32(src + 4)));
+				__dbg(ctx, " REGN 1/2 %d/%d  ", __uabe32(src + 0), __uabe32(src + 4));
 			} else if (cid == STOP) {
-				__dbg(ctx, " STOP %d  ", be32_to_cpu(ua32(src + 0)));
+				__dbg(ctx, " STOP %d  ", __uabe32(src + 0));
 			} else if (cid == TEXT) {
 				__dbg(ctx, " TEXT '%s'  ", src);
 			}
@@ -4707,8 +4752,8 @@ static int iact_audio_imuse(struct sanmsa *msa, uint32_t size, uint8_t *src,
 		/* now there should be "DATA" with the TOTAL len of sound of the whole track */
 		if (size < 8)
 			return 1;
-		cid = le32_to_cpu(ua32(src + 0));
-		csz = be32_to_cpu(ua32(src + 4));
+		cid = __uale32(src + 0);
+		csz = __uabe32(src + 4);
 		src += 8;
 		size -= 8;
 		if (cid != DATA)
@@ -4756,7 +4801,7 @@ static void iact_audio_scaled(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	/* LECSMUSH.DLL 10002030 */
 	while (size > 0) {
 		if (ctx->rt.iactpos >= 2) {
-			len = be16_to_cpu(*(uint16_t *)ib) + 2 - ctx->rt.iactpos;
+			len = __abe16(ib) + 2 - ctx->rt.iactpos;
 			if (len > size) {  /* continued in next IACT chunk. */
 				if (ctx->rt.iactpos + size > SZ_IACT)
 					return;
@@ -4814,9 +4859,9 @@ static void handle_IACT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	 */
 	memset(p, 0, 7 * sizeof(uint16_t));
 	for (i = 0, s2 = size; (i < 7) && (s2 > 1); i++, s2 -= 2)
-		p[i] = le16_to_cpu(*(uint16_t *)(src + (i<<1)));
+		p[i] = __ale16(src + (i<<1));
 
-	p7 = (s2 > 3) ? le32_to_cpu(ua32(src + 14)) : 0;
+	p7 = (s2 > 3) ? __uale32(src + 14) : 0;
 
 	__dbg(ctx, "     IACT %5d  %5d  %5d  %5d  %5d  %5d  %5d %10u(%08x)\n", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p7, p7);
 
@@ -4858,14 +4903,14 @@ static void handle_SAUD(struct sanatrk *atrk, const uint16_t rate)
 		return;
 
 	/* need to find: SAUD____STRK____<ssss>SDAT____  */
-	cid = le32_to_cpu(ua32(src + 0));
+	cid = __uale32(src + 0);
 	if (cid != SAUD)
 		return;
 
 	src += 8;
 	size -= 8;
-	cid = le32_to_cpu(ua32(src + 0));
-	csz = be32_to_cpu(ua32(src + 4));
+	cid = __uale32(src + 0);
+	csz = __uabe32(src + 4);
 	if (cid != STRK)
 		return;
 
@@ -4880,8 +4925,8 @@ static void handle_SAUD(struct sanatrk *atrk, const uint16_t rate)
 	src += csz;
 	size -= csz;
 
-	cid = le32_to_cpu(ua32(src + 0));	/* SDAT */
-	csz = be32_to_cpu(ua32(src + 4));	/* total PCM bytes */
+	cid = __uale32(src + 0);	/* SDAT */
+	csz = __uabe32(src + 4);	/* total PCM bytes */
 	if (cid != SDAT)
 		return;
 
@@ -4919,9 +4964,9 @@ static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t
 	if ((src[0] == 0) && (src[1] == 0) && (src[4] == 0) &&
 	    (src[5] == 0) && (src[8] == 0) && (src[9] == 0)) {
 		/* PSADv1, as in Rebel Assault 1 / ANIMv1 */
-		tid = be32_to_cpu(ua32(src + 0));
-		idx = be32_to_cpu(ua32(src + 4));
-		mid = be32_to_cpu(ua32(src + 8));
+		tid = __uabe32(src + 0);
+		idx = __uabe32(src + 4);
+		mid = __uabe32(src + 8);
 		flg = v1flag;
 		vol = ATRK_VOL_MAX;	/* maximum */
 		pan = 0;		/* centered */
@@ -4929,10 +4974,10 @@ static void handle_PSAD(struct sanctx *ctx, uint32_t size, uint8_t *src, uint8_t
 		size -= 12;
 	} else {
 		/* PSADv2, as in Rebel Assault 2+ / ANIMv2 */
-		tid = le16_to_cpu(ua16(src + 0));
-		idx = le16_to_cpu(ua16(src + 2));
-		mid = le16_to_cpu(ua16(src + 4));
-		flg = le16_to_cpu(ua16(src + 6));
+		tid = __uale16(src + 0);
+		idx = __uale16(src + 2);
+		mid = __uale16(src + 4);
+		flg = __uale16(src + 6);
 		vol = (int32_t)(int8_t)src[8];
 		pan = (int32_t)(int8_t)src[9];
 
@@ -5002,7 +5047,7 @@ static int handle_IMA4(struct sanctx *ctx, uint32_t size, uint8_t *src,
 
 	if (size < 3)
 		return 89;
-	dat = (int16_t)le16_to_cpu(ua16(src));
+	dat = (int16_t)__uale16(src);
 	src += 2;
 	tblidx = *src++;
 	size -= 3;
@@ -5071,11 +5116,11 @@ static int handle_VIMA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		atrk->state = STATE_MIXABLE;
 	}
 
-	samples = be32_to_cpu(ua32(src));
+	samples = __uabe32(src);
 	src += 4;
 	size -= 4;
 	if ((int32_t)samples < 0) {
-		samples = be32_to_cpu(ua32(src + 4));
+		samples = __uabe32(src + 4);
 		src += 8;
 		size -= 8;
 	}
@@ -5088,13 +5133,13 @@ static int handle_VIMA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		ch = 2;
 	}
 
-	startdata[0] = be16_to_cpu(ua16(src));
+	startdata[0] = __uabe16(src);
 	src += 2;
 	size -= 2 ;
 	if (ch > 1) {
 		startpos[1] = *src++;
 		size--;
-		startdata[1] = be16_to_cpu(ua16(src));
+		startdata[1] = __uabe16(src);
 		src += 2;
 		size -= 2;
 	}
@@ -5103,7 +5148,7 @@ static int handle_VIMA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		return 87;
 
 	/* here could be IMA4 */
-	sig = be32_to_cpu(ua32(src));
+	sig = __uabe32(src);
 	if (sig == IMA4) {
 		src += 4;
 		size -= 4;
@@ -5111,7 +5156,7 @@ static int handle_VIMA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		return 0;
 	}
 
-	inbits = be16_to_cpu(ua16(src));
+	inbits = __uabe16(src);
 	src += 2;
 	size -= 2;
 	numbits = 0;
@@ -5190,8 +5235,8 @@ static void handle_TEXT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	if (ctx->rt.version < 2) {
 		if (size < 8)
 			return;
-		xoff = be32_to_cpu(ua32(src + 0));
-		yoff = be32_to_cpu(ua32(src + 4));
+		xoff = __uabe32(src + 0);
+		yoff = __uabe32(src + 4);
 		/* clipping rect; none defined in v1 */
 		x1 = y1 = 0;
 		x2 = 320; y2 = 200;
@@ -5201,13 +5246,13 @@ static void handle_TEXT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		if (size < 16)
 			return;
 		/* position */
-		xoff = le16_to_cpu(*(uint16_t *)(src +  0));
-		yoff = le16_to_cpu(*(uint16_t *)(src +  2));
+		xoff = __ale16(src +  0);
+		yoff = __ale16(src +  2);
 		/* clipping window */
-		x1   = le16_to_cpu(*(uint16_t *)(src +  6));
-		y1   = le16_to_cpu(*(uint16_t *)(src +  8));
-		x2   = le16_to_cpu(*(uint16_t *)(src + 10));
-		y2   = le16_to_cpu(*(uint16_t *)(src + 12));
+		x1   = __ale16(src +   6);
+		y1   = __ale16(src +   8);
+		x2   = __ale16(src +  10);
+		y2   = __ale16(src +  12);
 		size -= 16;
 		src += 16;
 	}
@@ -5264,22 +5309,22 @@ static void handle_FADE(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		return;
 
 	/* FDHD header first */
-	cid = le32_to_cpu(ua32(src + 0));
-	csz = be32_to_cpu(ua32(src + 4));
+	cid = __uale32(src + 0);
+	csz = __uabe32(src + 4);
 	size -= 8;
 	src += 8;
 	if ((csz > size) || (csz < 8) || (cid != FDHD))
 		return;
 	/* 2 unknown 16bit values, xres, yres in the header */
-	fadestride = le16_to_cpu(*(uint16_t *)(src + 4));	/* xres, 320 */
+	fadestride = __ale16(src + 4);		/* xres, 320 */
 
 	/* followed by FFRM chunk with the actual copy instructions */
 	size -= csz;
 	src += csz;
 	if (size < 8)
 		return;
-	cid = le32_to_cpu(ua32(src + 0));
-	csz = be32_to_cpu(ua32(src + 4));
+	cid = __uale32(src + 0);
+	csz = __uabe32(src + 4);
 	size -= 8;
 	src += 8;
 	if ((csz > size) || (cid != FFRM))
@@ -5293,7 +5338,7 @@ static void handle_FADE(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		if ((c & 0x7f) == 0) {
 			if (size < 2)
 				break;
-			count = le16_to_cpu(ua16(src));
+			count = __uale16(src);
 			src += 2;
 			size -= 2;
 		} else {
@@ -5331,11 +5376,11 @@ static int handle_FTCH(struct sanctx *ctx, uint32_t size, uint8_t *src, uint16_t
 	int ret;
 
 	if ((size == 6) && (ctx->rt.version == 2)) {
-		xoff = le16_to_cpu(*(int16_t *)(src + 2));
-		yoff = le16_to_cpu(*(int16_t *)(src + 4));
+		xoff = __ale16(src + 2);
+		yoff = __ale16(src + 4);
 	} else if ((size == 12) && (ctx->rt.version < 2)) {
-		xoff = (int16_t)be32_to_cpu(ua32(src + 4));
-		yoff = (int16_t)be32_to_cpu(ua32(src + 8));
+		xoff = (int16_t)__uabe32(src + 4);
+		yoff = (int16_t)__uabe32(src + 8);
 		/* RA1 also does anm_flags |= 0x800, but this only disables the
 		 * application of camera shake offsets, which we don't support.
 		 */
@@ -5361,9 +5406,9 @@ static void handle_GOST(struct sanctx *ctx, uint32_t size, uint8_t *src, uint16_
 
 	if (size == 12) {
 		/* ASSAULT.EXE 18e7d, for FNFINAL.ANM and a few others */
-		uint32_t cmd = be32_to_cpu(ua32(src + 0));
-		xoff = (int16_t)(be32_to_cpu(ua32(src + 4)));
-		yoff = (int16_t)(be32_to_cpu(ua32(src + 8)));
+		uint32_t cmd = __uabe32(src + 0);
+		xoff = (int16_t)__uabe32(src + 4);
+		yoff = (int16_t)__uabe32(src + 8);
 
 		if (cmd == 28)
 			anm_flags |= ANM_FLAG_FLIPX;
@@ -5373,9 +5418,9 @@ static void handle_GOST(struct sanctx *ctx, uint32_t size, uint8_t *src, uint16_
 			anm_flags |= ANM_FLAG_FLIPX | ANM_FLAG_FLIPY;
 	} else if (size == 6) {
 		/* RA2.EXE 37596 */
-		uint16_t cmd = le16_to_cpu(*(uint16_t *)(src + 0));
-		xoff = (int16_t)(le16_to_cpu(*(uint16_t *)(src + 2)));
-		yoff = (int16_t)(le16_to_cpu(*(uint16_t *)(src + 4)));
+		uint16_t cmd = __ale16(src + 0);
+		xoff = (int16_t)__ale16(src + 2);
+		yoff = (int16_t)__ale16(src + 4);
 		if (cmd == 0)
 			anm_flags |= ANM_FLAG_FLIPX;
 		else if (cmd == 1)
@@ -5413,8 +5458,8 @@ static void handle_SKIP(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	uint16_t v1, v2;
 
 	if (size >= 4) {
-		v1 = le16_to_cpu(*(uint16_t *)(src + 0));
-		v2 = le16_to_cpu(*(uint16_t *)(src + 2));
+		v1 = __ale16(src + 0);
+		v2 = __ale16(src + 2);
 		__dbg(ctx, "     SKIP %d/%d\n", v1, v2);
 	} else {
 		__dbg(ctx, "     SKIP SIZE ERROR: %d\n", size);
@@ -5429,7 +5474,7 @@ static void handle_GAME(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	__dbg(ctx, "     GAME p1/2/3/4/5 ");
 	if (size == 20) {
 		for (i = 0; i < 5; i++) {
-			v[i] = be32_to_cpu(ua32(src));
+			v[i] = __uabe32(src);
 			__dbg(ctx, "%4d ", v[i]);
 			src += 4;
 		}
@@ -5443,7 +5488,7 @@ static void handle_SEGA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	if (size < 20)
 		return;
 	for (int i = 0; i < 5; i++)
-		s[i] = be32_to_cpu(*(uint32_t *)(src + (i*4)));
+		s[i] = __abe32(src + (i*4));
 	__dbg(ctx, "     SEGA raw p1/2/3/4/5 %d/%d/%d/%d/%d\n", s[0], s[1], s[2], s[3], s[4]);
 	/* the SEGA MegaCD port writes the 4 values right-shifted by 3 as arguments to
 	 * command 7 to a "mailbox".
@@ -5496,8 +5541,8 @@ static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outda
 			size--;
 		}
 
-		cid = le32_to_cpu(ua32(src + 0));
-		csz = be32_to_cpu(ua32(src + 4));
+		cid = __uale32(src + 0);
+		csz = __uabe32(src + 4);
 
 		src += 8;
 		size -= 8;
@@ -5784,8 +5829,8 @@ static int handle_AHDR(struct sanctx *ctx, uint32_t size)
 		return 12;
 	}
 
-	rt->version = le16_to_cpu(*(uint16_t *)(ahbuf + 0));
-	rt->FRMEcnt = le16_to_cpu(*(uint16_t *)(ahbuf + 2));
+	rt->version = __ale16(ahbuf + 0);
+	rt->FRMEcnt = __ale16(ahbuf + 2);
 
 	if (0 != sandec_alloc_vidmem(ctx, FOBJ_MAXX, FOBJ_MAXY, 0)) {
 		free(ahbuf);
@@ -5798,10 +5843,10 @@ static int handle_AHDR(struct sanctx *ctx, uint32_t size)
 	maxframe = 256000 / 15;
 
 	if (rt->version > 1) {
-		rt->framedur  =  le32_to_cpu(*(uint32_t *)(ahbuf + 6 + 768 + 0));
+		rt->framedur = __ale32(ahbuf + 6 + 768 + 0);
 		fps = rt->framedur;
-		maxframe =       le32_to_cpu(*(uint32_t *)(ahbuf + 6 + 768 + 4));
-		srate	       = le32_to_cpu(*(uint32_t *)(ahbuf + 6 + 768 + 8));
+		maxframe     = __ale32(ahbuf + 6 + 768 + 4);
+		srate	     = __ale32(ahbuf + 6 + 768 + 8);
 
 		/* since IACT 8/x/x/>0 can be either TheDig Audio or something else,
 		 * we initially assume imuse, since it can tell us when it is
@@ -5877,10 +5922,10 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 	}
 
 	rt->version = 3;
-	rt->FRMEcnt = le32_to_cpu(ua32(src + 2));
-	rt->bufw = le16_to_cpu(*(uint16_t *)(src + 8));
-	rt->bufh = le16_to_cpu(*(uint16_t *)(src + 10));
-	rt->framedur = le32_to_cpu(ua32(src + 14));
+	rt->FRMEcnt = __uale32(src +   2);
+	rt->bufw =     __ale16(src +   8);
+	rt->bufh =     __ale16(src +  10);
+	rt->framedur = __uale32(src + 14);
 	maxx = rt->bufw;
 	maxy = rt->bufh;
 	/* followed by a few more parameters and 1024 bytes
@@ -5914,8 +5959,8 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 	srate = 22050;		/* default in all game movies so far */
 	achans = 2;		/* default in all game movies so far */
 	while ((sz > 7) && (ret == 0)) {
-		c[0] = le32_to_cpu(ua32(src + 0));
-		c[1] = be32_to_cpu(ua32(src + 4));
+		c[0] = __uale32(src + 0);
+		c[1] = __uabe32(src + 4);
 		src += 8;
 		sz -= 8;
 		if (c[1] > sz)
@@ -5924,10 +5969,10 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 		case BL16:
 			if (c[1] != 8)
 				break;
-			t16 = le16_to_cpu(*(uint16_t *)(src + 2));
+			t16 = __ale16(src + 2);
 			if (t16 > maxx)
 				maxx = t16;
-			t16 = le16_to_cpu(*(uint16_t *)(src + 4));
+			t16 = __ale16(src + 4);
 			if (t16 > maxy)
 				maxy = t16;
 			/* either pixel format of pixel component count.
@@ -5936,12 +5981,12 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 			 *  ref implementations does support conversion
 			 *  to and from a wide variety of pixel formats.
 			 */
-			if (le16_to_cpu(*(uint16_t *)(src + 6)) != 3)
+			if (__ale16(src + 6) != 3)
 				return 61;
 			break;
 		case WAVE:
-			srate  = le32_to_cpu(ua32(src + 0));
-			achans = le32_to_cpu(ua32(src + 4));
+			srate  = __uale32(src + 0);
+			achans = __uale32(src + 4);
 			/* at offset 8, there's a 32bit-LE value indicating
 			 * the amount of PCM bytes the decoder will generate
 			 * in total for this file.
