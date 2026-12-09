@@ -52,6 +52,10 @@ struct playpriv {
 	uint64_t ptick_us;
 	unsigned char *vbuf;
 	uint32_t subid;
+	int32_t currfrme;
+	int32_t maxfrme;
+	int32_t animver;
+
 	int err;
 	int fullscreen;
 	int nextmult;
@@ -98,7 +102,6 @@ struct playpriv {
 	int verbose;
 	int sdl_inited;
 	int mortimermode;
-	int fc;
 	int running;
 	int parserdone;
 	int draining_audio;
@@ -313,6 +316,9 @@ static int decode_next(struct playpriv *p)
 	if (ret != SANDEC_OK)
 		return ret;
 
+	p->currfrme = f.currfrme;
+	p->maxfrme = f.maxfrme;
+	p->animver = f.animver;
 	if (f.aud_data && f.aud_size)
 		queue_audio(p, f.aud_data, f.aud_size);
 	if (f.vid_data && f.vid_size)
@@ -432,14 +438,15 @@ static void render_debug_text(struct playpriv *p, uint16_t dispw, uint16_t disph
 static int format_status(struct playpriv *p, char *buf, int sz)
 {
 	int gx, len, extra;
-	char tbuf[32];
+	char tbuf[32], abuf[8];
 
 	gx = p->grid_on ? (p->grid_color + 1) : 0;
-
-	snprintf(tbuf, sizeof(tbuf), "%4lu/%4lu us", p->ren_us, p->dec_us);
+	snprintf(abuf, sizeof(abuf), "%s%c", p->animver < 3 ? "ANIMv" : "SANM",
+		 p->animver < 3 ? '0' + p->animver : ' ');
+	snprintf(tbuf, sizeof(tbuf), "%4lu/%4lu us", p->dec_us, p->ren_us);
 	len = snprintf(buf, sz,
-		       "%4u/%4u  T%12s I%d S%c R%c P%d G%d/%d =%d M%d",
-		       sandec_get_currframe(p->sanctx), p->fc, tbuf,
+		       "%s %4u/%4u  Dec/Ren%12s I%d S%c R%c P%d G%d/%d =%d M%d",
+		       abuf, p->currfrme, p->maxfrme, tbuf,
 		       !!(p->sio.flags & SANDEC_FLAG_DO_FRAME_INTERPOLATION),
 		       smodes_c[p->texsmooth], rmodes_c[p->renmode], p->autopause, gx, p->grid_corner,
 		       p->last_ret, p->mortimermode);
@@ -685,7 +692,7 @@ static void finish_current_file(struct playpriv *p)
 	}
 
 	if (p->verbose || p->last_ret > SANDEC_OK)
-		printf("\n%u/%u  %d\n", sandec_get_currframe(p->sanctx), p->fc, p->last_ret);
+		printf("\n%u/%u  %d\n", p->currfrme, p->maxfrme, p->last_ret);
 }
 
 static void print_status(struct playpriv *p)
@@ -777,6 +784,7 @@ static void speedmode2(struct playpriv *p, const char *fn)
 	struct sanframe f;
 	uint64_t t0, t1, dt_ns, ms_int, ms_frac, fps_x10;
 	uint32_t frames;
+	char abuf[8];
 	int ret;
 
 	t0 = SDL_GetTicksNS();
@@ -790,13 +798,15 @@ static void speedmode2(struct playpriv *p, const char *fn)
 	p->last_ret = ret;
 
 	if (p->verbose || ret > SANDEC_OK) {
-		frames = sandec_get_currframe(p->sanctx);
+		frames = f.currfrme;
 		dt_ns = t1 - t0;
 		ms_int = dt_ns / 1000000ULL;
 		ms_frac = (dt_ns % 1000000ULL) / 10000ULL;
 		fps_x10 = dt_ns ? ((uint64_t)frames * 10000000000ULL) / dt_ns : 0;
-		printf("%s: %u/%d frames in %llu.%02llu ms (%llu.%llu fps) ret=%d\n",
-		       fn, frames, p->fc, (unsigned long long)ms_int,
+		snprintf(abuf, sizeof(abuf), "%s%c", f.animver < 3 ? "ANIMv" : "SANM",
+			 f.animver < 3 ? '0' + f.animver : ' ');
+		printf("%s: %s %u/%d frames in %llu.%02llu ms (%llu.%llu fps) ret=%d\n",
+		       fn, abuf, frames, f.maxfrme, (unsigned long long)ms_int,
 		       (unsigned long long)ms_frac,
 		       (unsigned long long)(fps_x10 / 10ULL),
 		       (unsigned long long)(fps_x10 % 10ULL),
@@ -879,8 +889,6 @@ static int open_next_file(struct playpriv *p)
 			if (ret && p->verbose)
 				printf("Mortimer params failed: %d\n", ret);
 		}
-
-		p->fc = sandec_get_framecount(p->sanctx);
 
 		if (p->speedmode == 2) {
 			speedmode2(p, fn);
@@ -969,8 +977,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 				p->draining_audio = 0;
 				if (p->verbose || p->last_ret > SANDEC_OK)
 					printf("\n%u/%u  %d\n",
-					       sandec_get_currframe(p->sanctx),
-					       p->fc, p->last_ret);
+					       p->currfrme, p->maxfrme, p->last_ret);
 			}
 		} else if (p->running && p->parserdone) {
 			if (p->speedmode) {

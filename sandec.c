@@ -3874,7 +3874,7 @@ static inline uint32_t atrk_bufbytes(struct sanatrk *atrk)
 
 static void _atrk_print(struct sanatrk *atrk)
 {
-	__dbg(atrk->msa->ctx, " tid %3d S%d rd/wr %7d/%7d  pl/bb/pa/da %7d/%7d/%6d/%6d  f %08b  v/p %3d/%4d  sr %5d a/c %08x/%08x  dl %8d  sp/sz %d/%d\n",
+	__dbg(atrk->msa->ctx, " tid %3d S%d rd/wr %7d/%7d  pl/bb/pa/da %7d/%7d/%6d/%6d  f %08b  v/p %4d/%4d  sr %5d a/c %08x/%08x  dl %8d  sp/sz %d/%d\n",
 	       atrk->trkid, atrk->state, atrk->rdptr, atrk->wrptr, atrk->playlen, atrk_bufbytes(atrk),
 	       atrk->dstfavail, atrk->dstpavail, atrk->flags, atrk->vol, atrk->pan,
 	       atrk->srate, atrk->src_accum, atrk->src_cnvrate, atrk->dataleft, atrk->strkptr, atrk->strksz);
@@ -6054,6 +6054,9 @@ int sandec_decode_next_frame(void *sanctx, struct sanframe *outdata)
 		return ctx->errdone;
 
 	memset(outdata, 0, sizeof(struct sanframe));
+	outdata->maxfrme = ctx->rt.FRMEcnt;
+	outdata->currfrme = ctx->rt.currframe;
+	outdata->animver = ctx->rt.version;
 
 #ifdef SANDEC_DEBUG
 	outdata->dbg_text = ctx->dbg_buf;
@@ -6256,18 +6259,6 @@ void sandec_exit(void **sanctx)
 		free(ctx->adstbuf1);
 	free(ctx);
 	*sanctx = NULL;
-}
-
-int sandec_get_framecount(void *sanctx)
-{
-	struct sanctx *ctx = (struct sanctx *)sanctx;
-	return ctx ? ctx->rt.FRMEcnt : 0;
-}
-
-int sandec_get_currframe(void *sanctx)
-{
-	struct sanctx *ctx = (struct sanctx *)sanctx;
-	return ctx ? ctx->rt.currframe : 0;
 }
 
 int sandec_set_params(void *sanctx, int16_t xres, int16_t yres, int8_t mortimermode)

@@ -28,6 +28,7 @@
  * myavctx.fhandle = fd;
  * myio.ioread = my_data_read;
  * myio.userctx = my_avctx;
+ * myio.flags = 0;
  *
  * int ret = sandec_open(sancontext, &myio);
  * while (ret == SANDEC_OK) {
@@ -48,7 +49,7 @@
 #ifndef _SANDEC_H_
 #define _SANDEC_H_
 
-#include <inttypes.h>
+#include <stdint.h>
 
 /* status codes */
 #define SANDEC_OK	0
@@ -89,6 +90,9 @@ struct sanframe {
 
 	uint32_t txtres;		/* id of the text resource for subtitles */
 	char *dbg_text;			/* debug text for frame */
+	uint32_t animver;		/* ANIM version (0,1,2 or 3 for SANM) */
+	int32_t	currfrme;		/* current FRME number in ANIM/SANM file */
+	int32_t	maxfrme;		/* total amount of FRMEs in ANIM/SANM according to header */
 };
 
 /* init SAN context. Call this as step 1. */
@@ -105,12 +109,6 @@ int sandec_decode_next_frame(void *sanctx, struct sanframe *data_out);
 
 /* destroy all context. call this as last step. */
 void sandec_exit(void **sanctx);
-
-/* get the expected number of frames to render */
-int sandec_get_framecount(void *sanctx);
-
-/* get the current rendered frame number */
-int sandec_get_currframe(void *sanctx);
 
 /* override parameters; for Mortimer primarily */
 int sandec_set_params(void *sanctx, int16_t xres, int16_t yres, int8_t mortimermode);
