@@ -6150,7 +6150,7 @@ int sandec_init(void **ctxout)
 #ifdef SANDEC_DEBUG
 	ctx->dbg_size = 16384;
 	ctx->dbg_ptr = 0;
-	ctx->dbg_buf = malloc(ctx->dbg_size);
+	ctx->dbg_buf = (char *)malloc(ctx->dbg_size);
 	if (!ctx->dbg_buf)
 		ctx->dbg_size = 0;
 	memset(ctx->dbg_buf, 0, ctx->dbg_size);
