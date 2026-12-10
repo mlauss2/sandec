@@ -1,28 +1,65 @@
-CFLAGS?=-O3 -std=c23 -march=native -mtune=native -ggdb3 -gdwarf-5 -pipe -Wall -pedantic -Wextra
-INC=-I/usr/include/SDL3
-LIBS=-lSDL3
-CC=cc
+CC      ?= cc
+DEBUG   ?= 0
+SANDEC_DEBUG ?= 0
+SHADERC ?= 0
+ZLIB    ?= 0
+NATIVE  ?= 1
 
-# GCC PR120120: with this gcc generates *much* faster code for codec47/bl16
-CFLAGS+=-fno-optimize-sibling-calls
+ifeq ($(DEBUG),1)
+OPTFLAGS := -O1 -ggdb3 -gdwarf-5
+else
+OPTFLAGS := -O3
+endif
 
-.PHONY: clean all zlib
+CFLAGS  ?= $(OPTFLAGS) -std=c23 -pipe -Wall -pedantic -Wextra
+INC     := -I/usr/include/SDL3
+LIBS    := -lSDL3
+
+ifeq ($(NATIVE),1)
+CFLAGS  += -march=native -mtune=native
+endif
+
+# GCC PR120120: with this gcc-16+ generate *much* faster code for codec47/bl16
+CFLAGS  += -fno-optimize-sibling-calls
+
+ifeq ($(SANDEC_DEBUG),1)
+CFLAGS  += -DSANDEC_DEBUG
+endif
+
+ifeq ($(SHADERC),1)
+CFLAGS  += -DHAVE_SHADERC
+LIBS    += -lshaderc_shared
+endif
+
+ifeq ($(ZLIB),1)
+CFLAGS  += -DHAVE_ZLIB
+LIBS    += -lz
+endif
+
+FOBJS = \
+	sandec.o \
+	sanplay.o
+
+BUILD_SIG := $(CC)|$(CFLAGS)|$(INC)|$(LIBS)
+
+.PHONY: clean all
 
 all: sanplay
 
-FOBJS = 		\
-	sandec.o	\
-	sanplay.o
+# Force object rebuild whenever compiler flags or defines change
+.buildflags: FORCE
+	@printf '%s\n' "$(BUILD_SIG)" | cmp -s - $@ || printf '%s\n' "$(BUILD_SIG)" > $@
 
-zlib: CFLAGS += -DHAVE_ZLIB
-zlib: LIBS += -lz
-zlib: sanplay
+.PHONY: FORCE
 
 sanplay: $(FOBJS)
-	$(CC) $(LIBS) $(CFLAGS) -o sanplay $(FOBJS)
+	$(CC) $(CFLAGS) -o $@ $(FOBJS) $(LIBS)
+
+%.o: %.c .buildflags
+	$(CC) $(CFLAGS) $(INC) -o $@ -c $<
 
 clean:
-	@rm -f sanplay $(FOBJS) *~ *.rej *.orig
-
-%.o: %.c
-	$(CC) $(CFLAGS) $(INC) -o $@ -c $<
+	@rm -f sanplay $(FOBJS) .buildflags *~ *.rej *.orig
+	
+help:
+	@echo "SANDEC_DEBUG ZLIB SHADERC"
