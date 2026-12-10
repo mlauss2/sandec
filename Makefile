@@ -1,4 +1,4 @@
-CFLAGS?=-O3 -march=native -mtune=native -ggdb3 -gdwarf-5 -pipe -Wall -pedantic -Wextra
+CFLAGS?=-O3 -std=c23 -march=native -mtune=native -ggdb3 -gdwarf-5 -pipe -Wall -pedantic -Wextra
 INC=-I/usr/include/SDL3
 LIBS=-lSDL3
 CC=cc
