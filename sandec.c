@@ -189,7 +189,7 @@ static const int ATRK_VOL_MAX = 127;
 
 /* 1M for Dig */
 #define _ATRK_DATSZ	(1 << 20)
-_Static_assert((_ATRK_DATSZ > 0) && ((_ATRK_DATSZ & (_ATRK_DATSZ - 1)) == 0),
+static_assert((_ATRK_DATSZ > 0) && ((_ATRK_DATSZ & (_ATRK_DATSZ - 1)) == 0),
 	       "_ATRK_DATSZ must be a power of 2.");
 
 static const uint32_t ATRK_DATSZ = _ATRK_DATSZ;
@@ -1041,7 +1041,7 @@ static void blt_ipol(uint8_t * __restrict dst, uint8_t * __restrict src1,
 	}
 }
 
-static void blt_upscale_2x2(uint8_t * restrict dst, const uint8_t * restrict src,
+static void blt_upscale_2x2(uint8_t * __restrict dst, const uint8_t * __restrict src,
 		      int16_t dstxoff, int16_t dstyoff, uint16_t srcxoff, uint16_t srcyoff,
 		      uint16_t srcwidth, uint16_t srcheight, uint16_t srcpitch,
 		      uint16_t dstpitch, uint16_t dstheight)
@@ -1060,8 +1060,8 @@ static void blt_upscale_2x2(uint8_t * restrict dst, const uint8_t * restrict src
 
 	for (uint32_t dy = dstystart; dy < dstyend; ++dy) {
 		uint32_t sy = srcyoff + (dy - dstyoff) / 2;
-		const uint8_t * restrict s = src + (sy * srcpitch);
-		uint8_t * restrict d = dst + (dy * dstpitch);
+		const uint8_t * __restrict s = src + (sy * srcpitch);
+		uint8_t * __restrict d = dst + (dy * dstpitch);
 
 		for (uint32_t dx = dstxstart; dx < dstxend; ++dx) {
 			uint32_t sx = srcxoff + (dx - dstxoff) / 2;
@@ -5699,7 +5699,7 @@ static int sandec_alloc_msa(struct sanctx *ctx, uint8_t num_trks,
 	grsb = 4 * audminframes;
 	mem += grsb;
 
-	m = malloc(mem);
+	m = (uint8_t *)malloc(mem);
 	if (!m)
 		return 1;
 	memset(m, 0, mem);
@@ -5913,7 +5913,7 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 	if (csz & 1)
 		csz += 1;
 
-	src = malloc(csz);
+	src = (uint8_t *)malloc(csz);
 	if (!src)
 		return 50;
 	if (read_source(ctx, src, csz)) {
@@ -5942,7 +5942,7 @@ static int handle_SHDR(struct sanctx *ctx, uint32_t csz)
 	sz = be32_to_cpu(c[1]);
 	if (sz > 4096)
 		return 58;
-	src = malloc(sz);
+	src = (uint8_t *)malloc(sz);
 	if (!src)
 		return 54;
 	if (read_source(ctx, src, sz)) {
