@@ -39,28 +39,42 @@ with an SDL3-based player application to demonstrate library use.
   - z  to cycle statusbar corner (top-right or bottom right)
   - d  to enable debug data output from decoder.
   - D  to cycle debug output color.
+  - c  to cycle shader application.
+  - C  to reload all shader files from disk (i.e. when live-editing them).
 
 - tested on AMD64, ARM64, MIPS32el.
   - BE targets are untested, there are probably issues with the audio format and palette.
 
 # Build:
-- Have SDL3
-- Zlib (optional)
-- run "make" or "make zlib" (to support the .znm files from Force Commander without unpacking)
+- Have SDL3 3.4+
+- optional: have Zlib
+- optional: have shaderc (shared lib)
+- run "make" with the following options:
+  - SANDEC_DEBUG=1	enable per-frame information from the decoder
+  - SHADERC=1		enable shader support
+  - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files)
+  - DEBUG=1		build with debugging-friendly cflags
 
 # Use:
-- sanplay [-f] [-v] [-s] [-[0..3]] [-m] <file1.san/anm> [file2.san] [file3.san]...
+- sanplay [-f] [-v] [-s] [-[0..3]] [-m] [-C shader.glsl] [-C shader2.glsl ...] <file1.san/anm> [file2.san] [file3.san]...
   - -f: start fullscreen
   - -v: be verbose
   - -s: no audio (silent)
   - -1: fast decode+render mode (benchmark decoding+rendering).
   - -2: benchmark decode (just decode as fast as possible, no display/rendering).
   - -3: pause after displaying first frame.
-  - -m: Mortimer mode, use for Video of "Mortimer and the Riddles of the Medallion".
+  - -m: Mortimer mode, use for Video of "Mortimer and the Riddles of the Medallion" when autodetection of the dimensions fails.
+  - -C: add a shader (a glsl file organized for SDL-GPU layout) to the shader stack.
 
 # Notes
 - Frame interpolation/framerate doubling
   It is now possible for all .ANM/.SAN files to double the framerate by using frame interpolation.  The videos are smoother/less choppy on pans, but this also generates visible ghosting, so it is disabled by default.
+- Shader support
+  - Vulkan/SPIR-V only, glsl shaders for SDL3 GPU SPIRV binding guidelines.
+  - Single-pass shaders only, but up to 8 can be stacked.
+  - The "shaderc" shared library (not the static .a) is required to compile the shader to SPIR-V.
+  - The shader file needs to be glsl, and also adhere to the SDL3 SPIR-V bindings guidelines (https://wiki.libsdl.org/SDL3/SDL_CreateGPUShader)
+  - the "crt-lottes-sdl3gpu.glsl" example shader is a conversion of the Libretro crt-lottes.glsl implementation).
 - The following Tags won't be implemented:
   - TEXT: maybe later; this requires a lot of additional infrastructure to fully support, esp. font loading/parsing/fontstore handling (since some texts have commands to switch to another font, ...) which doesn't belong here.
   - LOAD: preload bits of another ANM/SAN, used in RA1/2 for branchpoints (i.e. fly left for easy, stay right for hard).
@@ -68,4 +82,4 @@ with an SDL3-based player application to demonstrate library use.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
 
-20261205
+20261211

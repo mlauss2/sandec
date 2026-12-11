@@ -4,6 +4,8 @@
  * (c) 2024-2026 Manuel Lauss <manuel.lauss@gmail.com>
  */
 
+/* https://wiki.libsdl.org/SDL3/SDL_CreateGPUShader  GLSL layout abschnitt!! */
+
 #include <stdio.h>
 #include <string.h>
 #include "sandec.h"
@@ -13,6 +15,10 @@
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_audio.h>
+
+#ifdef HAVE_SHADERC
+#include <shaderc/shaderc.h>
+#endif
 
 #ifdef HAVE_ZLIB
 #include <zlib.h>
@@ -26,6 +32,22 @@
 #define FREAD(a, b, c)	fread(b, 1, c, a)
 #define IOHDL		FILE *
 #endif
+
+/* stack up 8 shaders */
+#define MAX_SHADERS	8
+
+struct shader_ubo {
+	float tex_w;
+	float tex_h;
+	float out_w;
+	float out_h;
+};
+
+struct shader_inst {
+	SDL_GPUShader *shader;
+	SDL_GPURenderState *state;
+	const char *path;		/* filename for reloading */
+};
 
 struct playpriv {
 	IOHDL fhdl;
@@ -84,6 +106,15 @@ struct playpriv {
 	int mouse_valid;
 
 	int renmode;		/* SDL render mode logical presentation */
+
+	/* shader stuff */
+	struct shader_inst shaders[MAX_SHADERS];
+	int shader_cnt;			/* how many shaders are stacked */
+	int shader_on;			/* 0 = disabled, 1 = enabled */
+	SDL_GPUDevice *shader_gpu;
+	SDL_Texture *shader_tex[2];
+	uint16_t shader_rtw;
+	uint16_t shader_rth;
 
 	/* Timer / custom event state */
 	uint32_t ev_frame;
@@ -144,6 +175,185 @@ static const char rmodes_c[RMODES_CNT] = { 'L', 'I', 'S', 'O', 'D' };
 static inline uint64_t now_us(void)
 {
 	return SDL_GetTicksNS() / 1000ULL;
+}
+
+static void free_shaders(struct playpriv *p)
+{
+	int i;
+
+	for (i = 0; i < p->shader_cnt; i++) {
+		if (p->shaders[i].state) {
+			SDL_DestroyGPURenderState(p->shaders[i].state);
+			p->shaders[i].state = NULL;
+		}
+		if (p->shaders[i].shader && p->shader_gpu) {
+			SDL_ReleaseGPUShader(p->shader_gpu, p->shaders[i].shader);
+			p->shaders[i].shader = NULL;
+		}
+	}
+	for (i = 0; i < 2; i++) {
+		if (p->shader_tex[i]) {
+			SDL_DestroyTexture(p->shader_tex[i]);
+			p->shader_tex[i] = NULL;
+		}
+	}
+	p->shader_rtw = 0;
+	p->shader_rth = 0;
+	p->shader_on = 0;
+}
+
+#ifdef HAVE_SHADERC
+static int shaders_compile_file(struct playpriv *p, struct shader_inst *sp)
+{
+	SDL_GPUShaderCreateInfo sci;
+	SDL_GPURenderStateCreateInfo rsci;
+	shaderc_compiler_t comp = NULL;
+	shaderc_compile_options_t opts = NULL;
+	shaderc_compilation_result_t res = NULL;
+	size_t src_len;
+	char *src;
+	int ret = -1;
+
+	if (!p->shader_gpu || !sp->path)
+		return -1;
+
+	src = (char *)SDL_LoadFile(sp->path, &src_len);
+	if (!src) {
+		if (p->verbose)
+			printf("cannot read shader %s: %s\n", sp->path, SDL_GetError());
+		return -1;
+	}
+
+	comp = shaderc_compiler_initialize();
+	opts = shaderc_compile_options_initialize();
+	if (!comp || !opts)
+		goto out;
+
+	shaderc_compile_options_set_target_env(opts, shaderc_target_env_vulkan,
+					       shaderc_env_version_vulkan_1_0);
+	res = shaderc_compile_into_spv(comp, src, src_len, shaderc_fragment_shader,
+				       sp->path, "main", opts);
+	if (shaderc_result_get_compilation_status(res) !=
+	    shaderc_compilation_status_success) {
+		printf("shader compile failed (%s):\n%s\n", sp->path,
+		       shaderc_result_get_error_message(res));
+		goto out;
+	}
+
+	SDL_zero(sci);
+	sci.code = (const Uint8 *)shaderc_result_get_bytes(res);
+	sci.code_size = shaderc_result_get_length(res);
+	sci.entrypoint = "main";
+	sci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+	sci.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+	sci.num_samplers = 1;
+	sci.num_uniform_buffers = 1;
+
+	sp->shader = SDL_CreateGPUShader(p->shader_gpu, &sci);
+	if (!sp->shader) {
+		printf("SDL_CreateGPUShader failed (%s): %s\n",
+		       sp->path, SDL_GetError());
+		goto out;
+	}
+
+	SDL_zero(rsci);
+	rsci.fragment_shader = sp->shader;
+	sp->state = SDL_CreateGPURenderState(p->ren, &rsci);
+	if (!sp->state) {
+		printf("SDL_CreateGPURenderState failed (%s): %s\n",
+		       sp->path, SDL_GetError());
+		SDL_ReleaseGPUShader(p->shader_gpu, sp->shader);
+		sp->shader = NULL;
+		goto out;
+	}
+
+	ret = 0;
+
+out:
+	if (res)
+		shaderc_result_release(res);
+	if (opts)
+		shaderc_compile_options_release(opts);
+	if (comp)
+		shaderc_compiler_release(comp);
+	SDL_free(src);
+	return ret;
+}
+
+#else	/* HAVE_SHADERC */
+
+static int shaders_compile_file(struct playpriv *p, struct shader_inst *sp)
+{
+	(void)p;
+	(void)sp;
+	if (p->verbose)
+		printf("shader support disabled due to missing libshaderc\n");
+	return -1;
+}
+
+#endif	/* HAVE_SHADERC */
+
+static int shaders_load(struct playpriv *p)
+{
+	int i, loaded = 0;
+
+	if (!p->ren || p->shader_cnt <= 0)
+		return -1;
+
+	p->shader_gpu = SDL_GetGPURendererDevice(p->ren);
+	if (!p->shader_gpu) {
+		if (p->verbose)
+			printf("GPU renderer not active; shaders disabled\n");
+		return -1;
+	}
+
+	for (i = 0; i < p->shader_cnt; i++) {
+		if (p->shaders[i].state) {
+			loaded++;
+			continue;
+		}
+		if (shaders_compile_file(p, &p->shaders[i]) == 0)
+			loaded++;
+	}
+
+	p->shader_on = (loaded > 0);
+	return p->shader_on ? 0 : -1;
+}
+
+static void shaders_reload(struct playpriv *p)
+{
+	int i, ok = 0;
+
+	if (!p->ren || p->shader_cnt <= 0)
+		return;
+
+	if (!p->shader_gpu) {
+		p->shader_gpu = SDL_GetGPURendererDevice(p->ren);
+		if (!p->shader_gpu)
+			return;
+	}
+
+	for (i = 0; i < p->shader_cnt; i++) {
+		struct shader_inst tmp;
+
+		SDL_zero(tmp);
+		tmp.path = p->shaders[i].path;
+
+		if (shaders_compile_file(p, &tmp) == 0) {
+			if (p->shaders[i].state)
+				SDL_DestroyGPURenderState(p->shaders[i].state);
+			if (p->shaders[i].shader)
+				SDL_ReleaseGPUShader(p->shader_gpu, p->shaders[i].shader);
+			p->shaders[i] = tmp;
+			ok++;
+		}
+	}
+
+	if (ok > 0)
+		p->shader_on = 1;
+
+	if (p->verbose)
+		printf("\nreloaded %d/%d shaders\n", ok, p->shader_cnt);
 }
 
 static uint64_t SDLCALL frame_timer_cb(void *userdata, SDL_TimerID id, uint64_t interval)
@@ -315,7 +525,7 @@ static int decode_next(struct playpriv *p)
 	struct sanframe f;
 	int ret;
 
-	memset(&f, 0, sizeof(f));
+	SDL_zero(f);
 	ret = sandec_decode_next_frame(p->sanctx, &f);
 	if (ret != SANDEC_OK)
 		return ret;
@@ -449,10 +659,11 @@ static int format_status(struct playpriv *p, char *buf, int sz)
 		 p->animver < 3 ? '0' + p->animver : ' ');
 	snprintf(tbuf, sizeof(tbuf), "%4lu/%4lu us", p->dec_us, p->ren_us);
 	len = snprintf(buf, sz,
-		       "%s %4u/%4u  Dec/Ren%12s I%d S%c R%c P%d G%d/%d =%d M%d",
+		       "%s %4u/%4u  Dec/Ren%12s I%d S%c R%c P%d C%d G%d/%d =%d M%d",
 		       abuf, p->currfrme, p->maxfrme, tbuf,
 		       !!(p->sio.flags & SANDEC_FLAG_DO_FRAME_INTERPOLATION),
-		       smodes_c[p->texsmooth], rmodes_c[p->renmode], p->autopause, gx, p->grid_corner,
+		       smodes_c[p->texsmooth], rmodes_c[p->renmode], p->autopause,
+		       p->shader_on, gx, p->grid_corner,
 		       p->last_ret, p->mortimermode);
 	if (len < 0)
 		return 0;
@@ -504,6 +715,9 @@ static void render_status_text(struct playpriv *p, uint16_t dispw, uint16_t disp
 
 static int render_frame(struct playpriv *p, int flip)
 {
+	SDL_Texture *src_tex;
+	int active_idx[MAX_SHADERS];
+	int active_cnt = 0;
 	int ret, nw, nh;
 	uint16_t dispw, disph;
 
@@ -522,13 +736,18 @@ static int render_frame(struct playpriv *p, int flip)
 	}
 
 	if (!p->win) {
-		ret = SDL_CreateWindowAndRenderer("SAN/ANIM Player",
-						  dispw, disph,
-						  SDL_WINDOW_RESIZABLE,
-						  &p->win, &p->ren);
-		if (!ret) {
+		p->win = SDL_CreateWindow("SAN/ANIM Player", dispw, disph,
+					  SDL_WINDOW_RESIZABLE);
+		if (!p->win) {
+			p->err = 1101;
+			goto out;
+		}
+		p->ren = SDL_CreateRenderer(p->win, p->shader_cnt > 0 ? "gpu" : NULL);
+		if (!p->ren)
+			p->ren = SDL_CreateRenderer(p->win, NULL);
+		if (!p->ren) {
+			SDL_DestroyWindow(p->win);
 			p->win = NULL;
-			p->ren = NULL;
 			p->err = 1101;
 			goto out;
 		}
@@ -536,6 +755,8 @@ static int render_frame(struct playpriv *p, int flip)
 		p->winh = disph;
 		if (p->nextmult == 0)
 			p->nextmult = 1;
+		if (p->shader_cnt > 0)
+			shaders_load(p);
 	}
 
 	if (flip && (p->winw != dispw || p->winh != disph)) {
@@ -608,11 +829,91 @@ static int render_frame(struct playpriv *p, int flip)
 		goto out;
 	}
 
+	src_tex = p->tex;
+
+	if (p->shader_on) {
+		int i;
+
+		for (i = 0; i < p->shader_cnt; i++) {
+			if (p->shaders[i].state)
+				active_idx[active_cnt++] = i;
+		}
+	}
+
+	if (active_cnt > 0) {
+		int i, cur = 0;
+
+		if (!p->shader_tex[0] || p->shader_rtw != p->texw || p->shader_rth != p->texh) {
+			for (i = 0; i < 2; i++) {
+				if (p->shader_tex[i])
+					SDL_DestroyTexture(p->shader_tex[i]);
+				p->shader_tex[i] = SDL_CreateTexture(p->ren,
+								 SDL_PIXELFORMAT_ABGR8888,
+								 SDL_TEXTUREACCESS_TARGET,
+								 p->texw, p->texh);
+			}
+			if (p->shader_tex[0] && p->shader_tex[1]) {
+				p->shader_rtw = p->texw;
+				p->shader_rth = p->texh;
+			}
+		}
+
+		if (p->shader_tex[0] && p->shader_tex[1]) {
+			/* Resolve palette / format into shader_tex[0] */
+			SDL_SetRenderTarget(p->ren, p->shader_tex[0]);
+			SDL_SetRenderLogicalPresentation(p->ren, 0, 0,
+							 SDL_LOGICAL_PRESENTATION_DISABLED);
+			SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_NEAREST);
+			SDL_RenderTexture(p->ren, p->tex, NULL, NULL);
+
+			/* Run intermediate passes (0 .. active_cnt - 2) at source res */
+			for (i = 0; i < active_cnt - 1; i++) {
+				struct shader_ubo ubo;
+				int next = cur ^ 1;
+				SDL_GPURenderState *st = p->shaders[active_idx[i]].state;
+
+				ubo.tex_w = (float)p->texw;
+				ubo.tex_h = (float)p->texh;
+				ubo.out_w = (float)p->texw;
+				ubo.out_h = (float)p->texh;
+
+				SDL_SetRenderTarget(p->ren, p->shader_tex[next]);
+				SDL_SetTextureScaleMode(p->shader_tex[cur], SDL_SCALEMODE_NEAREST);
+				SDL_SetGPURenderStateFragmentUniforms(st, 0, &ubo, sizeof(ubo));
+				SDL_SetGPURenderState(p->ren, st);
+				SDL_RenderTexture(p->ren, p->shader_tex[cur], NULL, NULL);
+				SDL_SetGPURenderState(p->ren, NULL);
+				cur = next;
+			}
+
+			SDL_SetRenderTarget(p->ren, NULL);
+			src_tex = p->shader_tex[cur];
+		}
+	}
+
 	SDL_SetRenderDrawColor(p->ren, 0, 0, 0, SDL_ALPHA_OPAQUE);
 	SDL_SetRenderLogicalPresentation(p->ren, dispw, disph, rmodes[p->renmode]);
 	SDL_RenderClear(p->ren);
-	SDL_SetTextureScaleMode(p->tex, smodes[p->texsmooth]);
-	ret = SDL_RenderTexture(p->ren, p->tex, NULL, NULL);
+	SDL_SetTextureScaleMode(src_tex, smodes[p->texsmooth]);
+
+	/* Run final pass directly to window/fullscreen */
+	if (active_cnt > 0) {
+		SDL_FRect dst;
+		struct shader_ubo ubo;
+		SDL_GPURenderState *st = p->shaders[active_idx[active_cnt - 1]].state;
+
+		SDL_GetRenderLogicalPresentationRect(p->ren, &dst);
+		ubo.tex_w = (float)p->texw;
+		ubo.tex_h = (float)p->texh;
+		ubo.out_w = dst.w;
+		ubo.out_h = dst.h;
+		SDL_SetGPURenderStateFragmentUniforms(st, 0, &ubo, sizeof(ubo));
+		SDL_SetGPURenderState(p->ren, st);
+	}
+
+	ret = SDL_RenderTexture(p->ren, src_tex, NULL, NULL);
+	if (active_cnt > 0)
+		SDL_SetGPURenderState(p->ren, NULL);
 	if (!ret) {
 		p->err = 1104;
 		goto out;
@@ -669,7 +970,7 @@ static int sio_read(void *ctx, void *dst, uint32_t size)
 {
 	struct playpriv *p = (struct playpriv *)ctx;
 
-	return FREAD(p->fhdl, dst, size) != size;
+	return FREAD(p->fhdl, dst, size) != (int)size;
 }
 
 static void finish_current_file(struct playpriv *p)
@@ -830,6 +1131,14 @@ static int open_next_file(struct playpriv *p)
 			continue;
 
 		if (c[0] == '-') {
+			if (strcmp(c, "-C") == 0) {
+				if (p->arg_idx < p->argc && p->shader_cnt < MAX_SHADERS) {
+					p->shaders[p->shader_cnt++].path = p->argv[p->arg_idx++];
+					if (p->ren)
+						shaders_load(p);
+				}
+				continue;
+			}
 			while (i--) {
 				switch (c[1]) {
 				case '0':
@@ -924,15 +1233,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 	int ret;
 
 	if (argc < 2) {
-		printf("usage: %s [-f] [-v] [-s] [-[0..3]] <file.san/.anm> [file2.san] [file3.san] ...\n",
+		printf("usage: %s [-f] [-v] [-s] [-C shader.glsl]... [-[0..3]] <file.san/.anm> [file2.san] ...\n",
 		       argv[0]);
-		printf(" -f  start fullscreen\n -v be verbose\n -s no audio\n -0..3 speedmode\n");
+		printf(" -f  start fullscreen\n -v be verbose\n -s no audio\n -C <file.glsl> add GPU fragment shader pass (repeatable, max %d)\n -0..3 speedmode\n",
+		       MAX_SHADERS);
 		return SDL_APP_FAILURE;
 	}
 
 	SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "waitevent");
 
-	p = SDL_calloc(1, sizeof(*p));
+	p = (struct playpriv *)SDL_calloc(1, sizeof(*p));
 	if (!p)
 		return SDL_APP_FAILURE;
 
@@ -1149,6 +1459,19 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 				p->last_ret = ret;
 				finish_current_file(p);
 			}
+		} else if (ke->scancode == SDL_SCANCODE_C) {
+			if (p->shader_cnt > 0) {
+				if (ke->mod & SDL_KMOD_SHIFT)
+					shaders_reload(p);
+				else
+					p->shader_on ^= 1;
+
+				ret = render_frame(p, 0);
+				if (ret) {
+					p->last_ret = ret;
+					finish_current_file(p);
+				}
+			}
 		} else if (ke->scancode == SDL_SCANCODE_G) {
 			if (ke->mod & SDL_KMOD_SHIFT) {
 				p->grid_color = (p->grid_color + 1) % 5;
@@ -1279,6 +1602,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 		SDL_DestroyTexture(p->tex);
 	if (p->as)
 		SDL_DestroyAudioStream(p->as);
+	free_shaders(p);
 	if (p->ren)
 		SDL_DestroyRenderer(p->ren);
 	if (p->win)
