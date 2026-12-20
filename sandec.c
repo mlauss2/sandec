@@ -1446,6 +1446,7 @@ static int codec47(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w, 
 {
 	uint8_t *coltbl, comp, newrot, flag, *dst;
 	uint32_t decsize;
+	bool blit = true;
 	uint16_t seq;
 
 	if (size < 26)
@@ -1458,7 +1459,7 @@ static int codec47(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w, 
 	coltbl = src + 8;		/* codebook 4 colors */
 	decsize  = __uale32(src + 14);	/* decoded (raw frame) size */
 
-	__dbg(ctx, "       C47   w/h/x/y %3d/%3d/%3d/%3d  s %d  c/r/s/d/f %d/%d/%d/%d/%02x\n", w, h, xoff, yoff, size, comp, newrot, seq, decsize, flag);
+	__dbg(ctx, "       C47   w/h/x/y %3d/%3d/%3d/%3d  s %d  c/r/s/ls/d/f %d/%d/%d/%d/%02x\n", w, h, xoff, yoff, size, comp, newrot, seq, ctx->rt.lastseq, decsize, flag);
 
 	if (decsize > ctx->rt.fbsize)
 		decsize = ctx->rt.fbsize;
@@ -1497,15 +1498,18 @@ static int codec47(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w, 
 	case 2:	if (seq == (ctx->rt.lastseq + 1)) {
 			if (0 != codec47_comp2(ctx, src, dst, w, h, coltbl, size))
 				return -64;
+		} else {
+			blit = false;
 		}
 		break;
 	case 3:	memcpy(dst, ctx->rt.buf2, ctx->rt.fbsize); break;
 	case 4:	memcpy(dst, ctx->rt.buf1, ctx->rt.fbsize); break;
 	case 5:	codec47_comp5(src, size, dst, decsize); break;
-	default: break;
+	default: blit = false; break;
 	}
 
-	blt_solid(dbuf, dst, xoff, yoff, 0, 0, w, h, w, ctx->rt.pitch, ctx->rt.bufh);
+	if (blit)
+		blt_solid(dbuf, dst, xoff, yoff, 0, 0, w, h, w, ctx->rt.pitch, ctx->rt.bufh);
 
 	if (seq == ctx->rt.lastseq + 1)
 		c47_swap_bufs(ctx, newrot);
