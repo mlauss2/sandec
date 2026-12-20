@@ -149,6 +149,7 @@ static inline uint32_t __abe32(const uint8_t *p)
 #define SEGA	0x41474553
 #define REGN	0x4e474552
 #define STOP	0x504f5453
+#define LOAD	0x44414f4c
 
 /* ANM_FLAGS: various flags passed to the fob decoders and font renderer */
 #define ANM_FLAG_IGN_FOB_OFS		0x0001
@@ -1111,6 +1112,25 @@ static void fillrect(uint8_t *dst, int16_t xoff, int16_t yoff, uint16_t width,
 static inline int read_source(struct sanctx *ctx, void *dst, uint32_t sz)
 {
 	return ctx->io->ioread(ctx->io->userctx, dst, sz);
+}
+
+/* allocate memory for a full FRME */
+static int allocfrme(struct sanctx *ctx, uint32_t sz)
+{
+	if (sz > FRME_MAX_SIZE)	/* cap at 4MB */
+		return 99;
+	sz = (sz + 4095) & ~4095U;
+	if (sz > ctx->rt.frmebufsz) {
+		if (ctx->rt.fcache)
+			free(ctx->rt.fcache);
+		ctx->rt.fcache = (uint8_t *)malloc(sz);
+		if (!ctx->rt.fcache) {
+			ctx->rt.frmebufsz = 0;
+			return 1;
+		}
+		ctx->rt.frmebufsz = sz;
+	}
+	return 0;
 }
 
 static uint16_t isqrt32(uint32_t a)
@@ -5263,16 +5283,22 @@ static void handle_TEXT(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	}
 }
 
-/* subtitles: index of message in the Outlaws LOCAL.MSG file, 10000 - 12001.
- * As long as subid is set to non-zero, the subtitle needs to be overlaid
- * over the image.  The chunk also provides hints about where to place
- * the subtitle, which we ignore here.
+/* Text resource: index of an ETRS file / LOCAL.MSG text line entry.
+ * Like TEXT it provides x/y offsets and an optional viewport for this text.
+ * The original engines look up the message index (txt_get_resource()) and
+ * continue with the TEXT path.
  */
 static void handle_TRES(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
-	uint16_t *tres = (uint16_t *)src;
+	uint16_t tres[9];
+	int i;
+
+	if (size < 18)
+		return;
+	for (i = 0; i < 9; i++)
+		tres[i] = __ale16(src + (i * 2));
 	__dbg(ctx, "     TRES x/y %d/%d  af 0x%04x  x1/y1/x2/y2 %03d/%03d/%03d/%03d  u1/resid %d/%d\n", tres[0], tres[1], tres[2], tres[3], tres[4], tres[5], tres[6], tres[7], tres[8]);
-	ctx->rt.subid = size >= 18 ? le16_to_cpu(tres[8]) : 0;
+	ctx->rt.subid = size >= 18 ? tres[8] : -1;
 }
 
 static void handle_STOR(struct sanctx *ctx, uint32_t size, uint8_t *src)
@@ -5315,6 +5341,9 @@ static void handle_FADE(struct sanctx *ctx, uint32_t size, uint8_t *src)
 	if ((csz > size) || (csz < 8) || (cid != FDHD))
 		return;
 	/* 2 unknown 16bit values, xres, yres in the header */
+	/* NOTE: the original RA1 engine does not care about this FDHD at all,
+	 * it just assumes 320x200 format.
+	 */
 	fadestride = __ale16(src + 4);		/* xres, 320 */
 
 	/* followed by FFRM chunk with the actual copy instructions */
@@ -5433,25 +5462,6 @@ static void handle_GOST(struct sanctx *ctx, uint32_t size, uint8_t *src, uint16_
 			  xoff, yoff, anm_flags, 1, 0);
 }
 
-/* allocate memory for a full FRME */
-static int allocfrme(struct sanctx *ctx, uint32_t sz)
-{
-	if (sz > FRME_MAX_SIZE)	/* cap at 4MB */
-		return 99;
-	sz = (sz + 4095) & ~4095U;
-	if (sz > ctx->rt.frmebufsz) {
-		if (ctx->rt.fcache)
-			free(ctx->rt.fcache);
-		ctx->rt.fcache = (uint8_t *)malloc(sz);
-		if (!ctx->rt.fcache) {
-			ctx->rt.frmebufsz = 0;
-			return 1;
-		}
-		ctx->rt.frmebufsz = sz;
-	}
-	return 0;
-}
-
 static void handle_SKIP(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
 	uint16_t v1, v2;
@@ -5460,8 +5470,6 @@ static void handle_SKIP(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		v1 = __ale16(src + 0);
 		v2 = __ale16(src + 2);
 		__dbg(ctx, "     SKIP %d/%d\n", v1, v2);
-	} else {
-		__dbg(ctx, "     SKIP SIZE ERROR: %d\n", size);
 	}
 }
 
@@ -5484,8 +5492,10 @@ static void handle_GAME(struct sanctx *ctx, uint32_t size, uint8_t *src)
 static void handle_SEGA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 {
 	uint32_t s[5];
+
 	if (size < 20)
 		return;
+
 	for (int i = 0; i < 5; i++)
 		s[i] = __abe32(src + (i*4));
 	__dbg(ctx, "     SEGA raw p1/2/3/4/5 %d/%d/%d/%d/%d\n", s[0], s[1], s[2], s[3], s[4]);
@@ -5496,6 +5506,22 @@ static void handle_SEGA(struct sanctx *ctx, uint32_t size, uint8_t *src)
 		s[i] >>= 3;
 	__dbg(ctx, "     SEGA cnv p1/2/3/4/5 %d/%d/%d/%d\n", s[0], s[1], s[2], s[3]);
 
+}
+
+static void handle_LOAD(struct sanctx *ctx, uint32_t size, uint8_t *src)
+{
+	/* preload a SAN file from the current stream into the anm_preload_buf;
+	 * can then be switched to with a flag set on anm_cmd_new().
+	 * Used in RA2 for a few branchpoints to hide CDROM seeking latency.
+	 * We do not care about this at all, just trace it.
+	 */
+	if (size < 10)
+		return;
+	__dbg(ctx, "     LOAD i/s/t/l %d/%d/%d %ul\n",
+		__ale16(src + 0),	/* unk smush only reads it once */
+		__ale16(src + 2),	/* curr seq idx			*/
+		__ale16(src + 4),	/* tot seq cnt			*/
+		__uale32(src + 6));	/* LOAD bytes left in file	*/
 }
 
 static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outdata)
@@ -5547,7 +5573,8 @@ static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outda
 		src += 8;
 		size -= 8;
 
-		__dbg(ctx, "%4u %c%c%c%c size/left %7u /%7u\n", rt->currframe,  cid,cid>>8,cid>>16,cid>>24, csz, size);
+		__dbg(ctx, "%4u %c%c%c%c size/left %7u /%7u\n", rt->currframe, cid,
+		      cid >> 8, cid >> 16 ,cid >> 24, csz, size);
 
 		if (csz > size)
 			return 15;
@@ -5577,6 +5604,7 @@ static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outda
 			case GAM2: handle_GAME(ctx, csz, src); break;
 			case TEXT: handle_TEXT(ctx, csz, src); break;
 			case SEGA: handle_SEGA(ctx, csz, src); break;
+			case LOAD: handle_LOAD(ctx, csz, src); break;
 			default:   ret = 0;		/* unknown chunk, ignore */
 			}
 		}
