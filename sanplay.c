@@ -6,6 +6,7 @@
 
 /* https://wiki.libsdl.org/SDL3/SDL_CreateGPUShader  GLSL layout abschnitt!! */
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include "sandec.h"
@@ -657,7 +658,7 @@ static int format_status(struct playpriv *p, char *buf, int sz)
 	gx = p->grid_on ? (p->grid_color + 1) : 0;
 	snprintf(abuf, sizeof(abuf), "%s%c", p->animver < 3 ? "ANIMv" : "SANM",
 		 p->animver < 3 ? '0' + p->animver : ' ');
-	snprintf(tbuf, sizeof(tbuf), "%4lu/%4lu us", p->dec_us, p->ren_us);
+	snprintf(tbuf, sizeof(tbuf), "%4" PRIu64 "/%4" PRIu64 " us", p->dec_us, p->ren_us);
 	len = snprintf(buf, sz,
 		       "%s %4u/%4u  Dec/Ren%12s I%d S%c R%c P%d C%d G%d/%d =%d M%d",
 		       abuf, p->currfrme, p->maxfrme, tbuf,
@@ -970,7 +971,7 @@ static int sio_read(void *ctx, void *dst, uint32_t size)
 {
 	struct playpriv *p = (struct playpriv *)ctx;
 
-	return FREAD(p->fhdl, dst, size) != (int)size;
+	return FREAD(p->fhdl, dst, size) != (int64_t)size;
 }
 
 static void finish_current_file(struct playpriv *p)
