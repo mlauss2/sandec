@@ -54,6 +54,10 @@ with an SDL3-based player application to demonstrate library use.
   - SHADERC=1		enable shader support
   - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files)
   - DEBUG=1		build with debugging-friendly cflags
+  - make targets:
+    - help		option list
+    - pgo		make a PGO build (GCC, clang), need test corpus in vids/ subdirectory (.anm, .san, .sad files)
+    - perfcomp		makes a performance comparison between vanilla and PGO builds (Linux only, uses "perf", tested on x86 only).
 
 # Use:
 - sanplay [-f] [-v] [-s] [-[0..3]] [-m] [-C shader.glsl] [-C shader2.glsl ...] <file1.san/anm> [file2.san] [file3.san]...
@@ -82,4 +86,4 @@ with an SDL3-based player application to demonstrate library use.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
 
-20261211
+20261220
