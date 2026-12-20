@@ -3343,7 +3343,6 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 
 	__dbg(ctx, "      FOBJ buf: x/y/p %d/%d/%d  xo/yo %d/%d  af %04x\n", rt->bufw, rt->bufh, rt->pitch, xoff, yoff, anm_flags);
 
-	rt->vbuf = rt->fbuf;
 	ret = fob_decode_render(ctx, rt->fbuf, src, size, xoff, yoff, anm_flags, 1, 0);
 
 	if (ret == 0) {
@@ -5528,6 +5527,7 @@ static int handle_FRME(struct sanctx *ctx, uint32_t size, struct sanframe *outda
 	rt->last_fobj_size = 0;
 	rt->can_ipol = 1;
 	rt->anm_in_fade = 0;
+	rt->vbuf = rt->fbuf;	/* default presentation target is fbuf; BL16 and FADE set their own */
 	while ((size > 7) && (ret == 0)) {
 
 		/* blocks are usually stored in the file at 2-byte alignment,
