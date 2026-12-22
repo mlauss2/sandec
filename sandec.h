@@ -1,11 +1,17 @@
 /*
  * Decoder library for LucasArts SMUSH/SAN videos.
  *
+ * (c) 2024-2026 Manuel Lauss <manuel.lauss@gmail.com>
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ */
+
+/*
  * How to use:
  *
- * fetch data callback:  destbuf is always valid, amount is always 1 or more.
- * Return 0 if the requested amount of data was put in the buffer,
- *  otherwise return an error.
+ * set up a fetch data callback:  destbuf is always valid, amount is
+ * always 1 or more.  Return 0 if the requested amount of data was put
+ * in the buffer; any other value indicaates an error.
  *
  * int my_data_read(void *userctx, char *destbuf, int amount)
  * {    // return 0 if all data was read, others on errors.

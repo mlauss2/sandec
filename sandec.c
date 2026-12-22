@@ -6,7 +6,11 @@
  * Some algorithms were taken from FFmpeg/ScummVM/smushplay,
  *  others were reversed from the various game executables.
  *
- * SPDX-License-Identifier: LGPL-2.1-only
+ * SPDX-License-Identifier: MPL-2.0
+ * If you find a bug or made an improvement, please consider
+ * contributing!  Thanks!
+ *  https://codeberg.org/mlauss/sandec
+ *  https://github.com/mlauss2/sandec
  */
 
 #include <memory.h>

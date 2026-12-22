@@ -2,9 +2,13 @@
  * SDL3-based SAN video player.
  *
  * (c) 2024-2026 Manuel Lauss <manuel.lauss@gmail.com>
+ *
+ * SPDX-License-Identifier: MPL-2.0
  */
 
-/* https://wiki.libsdl.org/SDL3/SDL_CreateGPUShader  GLSL layout abschnitt!! */
+/* for glsl shaders, read https://wiki.libsdl.org/SDL3/SDL_CreateGPUShader
+ *  especially the notes section about GPU shaders.
+ */
 
 #include <inttypes.h>
 #include <stdio.h>
