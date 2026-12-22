@@ -46,18 +46,21 @@ with an SDL3-based player application to demonstrate library use.
   - BE targets are untested, there are probably issues with the audio format and palette.
 
 # Build:
-- Have SDL3 3.4+
-- optional: have Zlib
-- optional: have shaderc (shared lib)
-- run "make" with the following options:
-  - SANDEC_DEBUG=1	enable per-frame information from the decoder
-  - SHADERC=1		enable shader support
-  - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files)
-  - DEBUG=1		build with debugging-friendly cflags
-  - make targets:
-    - help		option list
-    - pgo		make a PGO build (GCC, clang), need test corpus in vids/ subdirectory (.anm, .san, .sad files)
-    - perfcomp		makes a performance comparison between vanilla and PGO builds (Linux only, uses "perf", tested on x86 only).
+- for library:
+  - C23 aware compiler. If not, delete the "static_assert()".
+- for Player:
+  - Have SDL3 3.4+
+  - optional: have Zlib
+  - optional: have shaderc (shared lib)
+  - run "make" with the following options:
+    - SANDEC_DEBUG=1	enable per-frame information from the decoder
+    - SHADERC=1		enable shader support
+    - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files)
+    - DEBUG=1		build with debugging-friendly cflags
+    - make targets:
+      - help		option list
+      - pgo		make a PGO build (GCC, clang), need test corpus in vids/ subdirectory (.anm, .san, .sad files)
+      - perfcomp		makes a performance comparison between vanilla and PGO builds (Linux only, uses "perf", tested on x86 only).
 
 # Use:
 - sanplay [-f] [-v] [-s] [-[0..3]] [-m] [-C shader.glsl] [-C shader2.glsl ...] <file1.san/anm> [file2.san] [file3.san]...
