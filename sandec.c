@@ -296,7 +296,9 @@ struct sanrt {
 	uint16_t bufw;		/* 2 alloc'ed buffer width/pitch	*/
 	uint16_t bufh;		/* 2 alloc'ed buffer height		*/
 	uint16_t def_anm_flags;	/* 2 movie default anm flags		*/
-	int16_t  lastseq;	/* 2 c47 last sequence id		*/
+	int16_t  lastseq;	/* 2 c37/47/48/bl16 last sequence id	*/
+	int16_t  c48xbcnt;	/* 2 c48 last seq0 x-dir blocks		*/
+	int16_t  c48ybcnt;	/* 2 c48 last seq0 y-dir blocks		*/
 	uint16_t subid;		/* 2 subtitle message number		*/
 	uint16_t to_store;	/* 2 STOR encountered			*/
 	uint16_t currframe;	/* 2 current frame index		*/
@@ -1769,8 +1771,15 @@ static int codec48(struct sanctx *ctx, uint8_t *dbuf, uint8_t *src, uint16_t w,
 		pktsize = ctx->rt.fbsize;
 
 	if (seq == 0) {
-		/* keep buf0 for comp == 6 */
-		memset(ctx->rt.buf2, 0, decsize);
+		ctx->rt.lastseq = -1;
+		if (((w >> 3) < ctx->rt.c48xbcnt)
+		    || ((h >> 3) < ctx->rt.c48ybcnt)) {
+		    /* JKM 00567bfe-00567c5a, MM 001da0dd-001da133 */
+		    memset(ctx->rt.buf0, 0, ctx->rt.fbsize);
+		    memset(ctx->rt.buf2, 0, ctx->rt.fbsize);
+		}
+		ctx->rt.c48xbcnt = w >> 3;
+		ctx->rt.c48ybcnt = h >> 3;
 	}
 
 	src += 16;
