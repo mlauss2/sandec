@@ -4,7 +4,7 @@ with an SDL3-based player application to demonstrate library use.
 # What works:
 - Linux/Unix.
   - Windows untested, but should build.
-- Can successfully parse and decode all .SAN, .SNM and .NUT files from the following LucasArts games:
+- Can successfully parse and decode all .ANM, .SAN, .SNM and .NUT files from the following LucasArts games:
   - Outlaws
   - Curse of Monkey Island
     - Text rendering is not implemented, which is most noticeable in the intro file.
@@ -89,4 +89,4 @@ with an SDL3-based player application to demonstrate library use.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
 
-20261220
+20261227
