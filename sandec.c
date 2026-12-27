@@ -3331,11 +3331,17 @@ static int handle_FOBJ(struct sanctx *ctx, uint32_t size, uint8_t *src,
 			if (((wr == 424) && (hr == 260)) ||	/* RA2 */
 			    ((wr == 320) && (hr == 200)) ||	/* FT/DIG/.. */
 			    ((wr == 640) && (hr == 272)) ||	/* SotE */
+			    ((wr == 640) && (hr == 300)) ||	/* MotS intro */
 			    ((wr == 640) && (hr == 350)) ||	/* MotS */
 			    ((wr == 640) && (hr == 480)) ||	/* COMI/OL/.. */
 			    ((left == 0) && (top == 0) && (codec == 20)
 			     && (w > 3) && (h > 3))) {		/* FT remaster */
 				rt->have_vdims = 1;
+				if (codec >= 47) {
+					/* align canvas to 8x8 */
+					wr = (wr + 7) & ~7U;
+					hr = (hr + 7) & ~7U;
+				}
 			}
 		}
 		if (((wr == 384) && (hr == 288) && (codec == 37)) ||
