@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAN/ANIM Player</title>
+<style>
+	:root {
+		--bg: #121418;
+		--panel: #1a1e24;
+		--border: #2c333f;
+		--text: #d8dee9;
+		--muted: #8b95a5;
+		--accent: #6aa6ff;
+		--mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		padding: 16px;
+		background: var(--bg);
+		color: var(--text);
+		font-family: system-ui, -apple-system, sans-serif;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 12px;
+	}
+	.wrap {
+		width: 100%;
+		max-width: 1040px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		padding: 10px 14px;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+	.toolbar-left {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+	.title {
+		font-weight: 600;
+		font-family: var(--mono);
+		letter-spacing: 0.03em;
+	}
+	.status {
+		font-size: 12px;
+		font-family: var(--mono);
+		color: var(--muted);
+	}
+	.btn {
+		background: #252b36;
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		padding: 5px 10px;
+		font-size: 13px;
+		font-family: var(--mono);
+		cursor: pointer;
+	}
+	.btn:hover { border-color: var(--accent); }
+	#file-input { display: none; }
+	.stage {
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		padding: 10px;
+		background: #0a0b0d;
+		border: 2px dashed var(--border);
+		border-radius: 6px;
+		min-height: 240px;
+		transition: border-color 0.12s;
+	}
+	.stage.dragover {
+		border-color: var(--accent);
+		background: #101722;
+	}
+	canvas#canvas {
+		display: block;
+		max-width: 100%;
+		background: #000;
+		outline: none;
+		image-rendering: pixelated;
+	}
+	.grid {
+		display: grid;
+		grid-template-columns: 1.5fr 1fr;
+		gap: 12px;
+	}
+	@media (max-width: 780px) {
+		.grid { grid-template-columns: 1fr; }
+	}
+	.box {
+		display: flex;
+		flex-direction: column;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		overflow: hidden;
+	}
+	.box-hdr {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 6px 10px;
+		border-bottom: 1px solid var(--border);
+		font-size: 12px;
+		font-family: var(--mono);
+		color: var(--muted);
+	}
+	textarea.pane {
+		width: 100%;
+		height: 240px;
+		margin: 0;
+		padding: 10px;
+		border: 0;
+		resize: vertical;
+		background: #0e1014;
+		color: var(--text);
+		font-family: var(--mono);
+		font-size: 12px;
+		line-height: 1.45;
+		outline: none;
+		white-space: pre;
+		overflow-wrap: normal;
+		overflow-x: auto;
+	}
+	textarea#keys {
+		color: #b8c2d1;
+	}
+</style>
+</head>
+<body>
+<div class="wrap">
+	<div class="toolbar">
+		<div class="toolbar-left">
+			<span class="title">SAN/ANIM Player WASM</span>
+			<label class="btn" for="file-input">Open .san/.anm/.znm/.sad</label>
+			<input id="file-input" type="file" multiple accept=".san,.anm,.znm,.sad">
+		</div>
+		<span id="status" class="status">Loading WASM...</span>
+	</div>
+
+	<div id="stage" class="stage">
+		<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+	</div>
+
+	<div class="grid">
+		<div class="box">
+			<div class="box-hdr">
+				<span>stdout / stderr</span>
+				<button id="clear-log" class="btn" type="button">Clear</button>
+			</div>
+			<textarea id="console" class="pane" readonly spellcheck="false"></textarea>
+		</div>
+
+		<div class="box">
+			<div class="box-hdr">
+				<span>Supported Keys (click canvas to focus)</span>
+			</div>
+			<textarea id="keys" class="pane" readonly spellcheck="false">Space        Pause / resume
+.            Single-step frame (autopause)
+N            Next file in queue
+Q            Stop playback and clear queue
+F            Toggle fullscreen
+1 - 8        Window scale multiplier (1x..8x)
+S            Cycle scale mode (PixelArt / Nearest / Linear)
+R / Shift+R  Cycle aspect presentation mode
+I            Toggle frame interpolation
+L            Toggle 384x242 full vs 320x200 crop (ANIMv1)
+U / Shift+U  Toggle status overlay / cycle color
+Z            Toggle status overlay corner
+G / Shift+G  Toggle pixel grid / cycle color
+H            Toggle pixel grid corner alignment
+D / Shift+D  Toggle frame debug text / cycle color
+Up / Down    Scroll debug text overlay</textarea>
+		</div>
+	</div>
+</div>
+
+<script>
+window.__sanplay_ui_init = true;
+
+(function() {
+	var MAX_LOG_CHARS = 65536;
+	var seq = 0;
+	var runtimeReady = false;
+	var pendingFiles = [];
+
+	var canvas = document.getElementById('canvas');
+	var stage = document.getElementById('stage');
+	var fileInput = document.getElementById('file-input');
+	var logEl = document.getElementById('console');
+	var clearBtn = document.getElementById('clear-log');
+	var statusEl = document.getElementById('status');
+
+	function appendLog(line, prefix) {
+		var txt = (prefix ? prefix + line : line) + '\n';
+		var cur = logEl.value + txt;
+		if (cur.length > MAX_LOG_CHARS)
+			cur = cur.slice(cur.length - MAX_LOG_CHARS);
+		logEl.value = cur;
+		logEl.scrollTop = logEl.scrollHeight;
+	}
+
+	function focusCanvas() {
+		canvas.focus({ preventScroll: true });
+	}
+
+	function loadFiles(fileList) {
+		if (!fileList || !fileList.length)
+			return;
+		var files = Array.prototype.slice.call(fileList);
+		if (!runtimeReady) {
+			pendingFiles = pendingFiles.concat(files);
+			return;
+		}
+		var fs = Module['FS'];
+		Module['ccall']('sanplay_unlock_audio', null, [], []);
+		try { fs.mkdir('/tmp'); } catch (e) {}
+
+		Promise.all(files.map(function(f) {
+			return f.arrayBuffer().then(function(buf) {
+				return { name: f.name, data: new Uint8Array(buf) };
+			});
+		})).then(function(items) {
+			for (var i = 0; i < items.length; i++) {
+				var safe = items[i].name.replace(/[^a-zA-Z0-9._-]/g, '_');
+				var path = '/tmp/ems_' + (++seq) + '_' + safe;
+				fs.writeFile(path, items[i].data);
+				appendLog('loaded ' + items[i].name + ' (' + items[i].data.length + ' B)', '[ui] ');
+				Module['ccall']('sanplay_enqueue_file', 'number',
+						['string', 'number'],
+						[path, i === 0 ? 1 : 0]);
+			}
+			statusEl.textContent = items.length === 1
+				? items[0].name
+				: items.length + ' files queued';
+			focusCanvas();
+		});
+	}
+
+	fileInput.addEventListener('change', function(e) {
+		loadFiles(e.target.files);
+		fileInput.value = '';
+		fileInput.blur();
+	});
+
+	clearBtn.addEventListener('click', function() {
+		logEl.value = '';
+		clearBtn.blur();
+		focusCanvas();
+	});
+
+	canvas.addEventListener('mousedown', focusCanvas);
+
+	window.addEventListener('dragover', function(e) {
+		e.preventDefault();
+		stage.classList.add('dragover');
+	});
+	window.addEventListener('dragleave', function(e) {
+		if (e.relatedTarget === null)
+			stage.classList.remove('dragover');
+	});
+	window.addEventListener('drop', function(e) {
+		e.preventDefault();
+		stage.classList.remove('dragover');
+		if (e.dataTransfer && e.dataTransfer.files)
+			loadFiles(e.dataTransfer.files);
+	});
+
+	window.Module = {
+		canvas: canvas,
+		print: function(text) {
+			appendLog(String(text));
+		},
+		printErr: function(text) {
+			appendLog(String(text), '[err] ');
+		},
+		setStatus: function(text) {
+			if (text)
+				statusEl.textContent = text;
+		},
+		onRuntimeInitialized: function() {
+			runtimeReady = true;
+			statusEl.textContent = 'Ready — drop files here or click Open';
+			if (pendingFiles.length) {
+				var queued = pendingFiles;
+				pendingFiles = [];
+				loadFiles(queued);
+			}
+		}
+	};
+})();
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

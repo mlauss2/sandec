@@ -1,3 +1,9 @@
 *~
 *.o
 sanplay
+index.html
+index.js
+index.wasm
+sanplay.html
+sanplay.js
+sanplay.wasm

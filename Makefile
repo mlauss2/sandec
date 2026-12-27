@@ -10,6 +10,64 @@ LLVM_PROFDATA ?= llvm-profdata
 PERF          ?= perf
 PERF_RUNS     ?= 3
 
+EMSCRIPTEN    ?= 0
+EMCC          ?= emcc
+EMS_OUT       ?= sanplay.html
+EMS_SHELL     ?= sanplay_web.html
+EMS_SDL3_DIR  ?=
+EMS_PRELOAD   ?=
+
+ifeq ($(EMSCRIPTEN),1)
+ifneq ($(SHADERC),0)
+$(error SHADERC=1 is not supported with EMSCRIPTEN=1)
+endif
+ifneq ($(PGO),0)
+$(error PGO is not supported with EMSCRIPTEN=1)
+endif
+
+CC      := $(EMCC)
+TARGET  := $(EMS_OUT)
+
+ifeq ($(DEBUG),1)
+OPTFLAGS := -O1 -g
+else
+OPTFLAGS := -O3
+endif
+
+CFLAGS  ?= $(OPTFLAGS) -std=c23 -Wall -pedantic -Wextra
+
+ifneq ($(EMS_SDL3_DIR),)
+INC     := -I$(EMS_SDL3_DIR)/include
+LIBS    := -L$(EMS_SDL3_DIR)/lib -lSDL3
+else
+CFLAGS  += -sUSE_SDL=3
+INC     :=
+LIBS    :=
+endif
+
+LDFLAGS += -sALLOW_MEMORY_GROWTH=1 \
+	   -sINITIAL_MEMORY=67108864 \
+	   -sFORCE_FILESYSTEM=1 \
+	   -sMAX_WEBGL_VERSION=2 \
+	   -sEXPORTED_RUNTIME_METHODS=ccall,FS
+
+ifneq ($(EMS_SHELL),)
+LDFLAGS     += --shell-file $(EMS_SHELL)
+TARGET_DEPS := $(EMS_SHELL)
+endif
+
+ifeq ($(ZLIB),1)
+CFLAGS  += -DHAVE_ZLIB -sUSE_ZLIB=1
+LDFLAGS += -sUSE_ZLIB=1
+endif
+
+ifneq ($(EMS_PRELOAD),)
+LDFLAGS += --preload-file $(EMS_PRELOAD)
+endif
+
+else	# native build
+
+TARGET   := sanplay
 IS_CLANG := $(findstring clang,$(shell $(CC) --version 2>/dev/null))
 
 ifeq ($(DEBUG),1)
@@ -21,13 +79,10 @@ endif
 CFLAGS  ?= $(OPTFLAGS) -std=c23 -pipe -Wall -pedantic -Wextra -march=native -mtune=native
 INC     := -I/usr/include/SDL3
 LIBS    := -lSDL3
+LDFLAGS ?=
 
 # GCC PR120120: with this gcc-16+ generate *much* faster code for codec47/bl16
 CFLAGS  += -fno-optimize-sibling-calls
-
-ifeq ($(SANDEC_DEBUG),1)
-CFLAGS  += -DSANDEC_DEBUG
-endif
 
 ifeq ($(SHADERC),1)
 CFLAGS  += -DHAVE_SHADERC
@@ -52,22 +107,28 @@ CFLAGS  += -fprofile-use=$(PGO_DIR) -fprofile-correction
 endif
 endif
 
+endif	# EMSCRIPTEN
+
+ifeq ($(SANDEC_DEBUG),1)
+CFLAGS  += -DSANDEC_DEBUG
+endif
+
 FOBJS = \
 	sandec.o \
 	sanplay.o
 
-BUILD_SIG := $(CC)|$(CFLAGS)|$(INC)|$(LIBS)
+BUILD_SIG := $(EMSCRIPTEN)|$(CC)|$(CFLAGS)|$(INC)|$(LDFLAGS)|$(LIBS)
 
 .PHONY: clean all pgo pgo-train pgo-clean perfcomp help FORCE
 
-all: sanplay
+all: $(TARGET)
 
 # Force object rebuild whenever compiler flags or defines change
 .buildflags: FORCE
 	@printf '%s\n' "$(BUILD_SIG)" | cmp -s - $@ || printf '%s\n' "$(BUILD_SIG)" > $@
 
-sanplay: $(FOBJS)
-	$(CC) $(CFLAGS) -o $@ $(FOBJS) $(LIBS)
+$(TARGET): $(FOBJS)
+	$(CC) $(CFLAGS) -o $@ $(FOBJS) $(LDFLAGS) $(LIBS)
 
 %.o: %.c .buildflags
 	$(CC) $(CFLAGS) $(INC) -o $@ -c $<
@@ -151,8 +212,12 @@ perfcomp:
 	@rm -f .sanplay.base .sanplay.pgo .perf.base .perf.pgo
 
 clean: pgo-clean
-	@rm -f sanplay .sanplay.base .sanplay.pgo .perf.base .perf.pgo $(FOBJS) .buildflags *~ *.rej *.orig
+	@rm -f sanplay $(EMS_OUT) $(basename $(EMS_OUT)).js \
+		$(basename $(EMS_OUT)).wasm $(basename $(EMS_OUT)).wasm.map \
+		$(basename $(EMS_OUT)).data .sanplay.base .sanplay.pgo \
+		.perf.base .perf.pgo $(FOBJS) .buildflags *~ *.rej *.orig
 
 help:
 	@echo "Targets: all (default), pgo, pgo-clean, perfcomp, clean"
 	@echo "Options: CC DEBUG SANDEC_DEBUG SHADERC ZLIB PGO_VIDS PGO_DIR LLVM_PROFDATA PERF PERF_RUNS"
+	@echo "         EMSCRIPTEN EMCC EMS_OUT EMS_SDL3_DIR EMS_PRELOAD"

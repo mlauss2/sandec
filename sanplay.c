@@ -21,6 +21,11 @@
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_audio.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <unistd.h>
+#endif
+
 #ifdef HAVE_SHADERC
 #include <shaderc/shaderc.h>
 #endif
@@ -61,6 +66,8 @@ struct playpriv {
 
 	SDL_Surface *surf;
 	SDL_Texture *tex;
+	SDL_PixelFormat texfmt;
+	int tex_conv;
 	int have_newimg;
 	char *dbg_text;
 
@@ -144,7 +151,20 @@ struct playpriv {
 	int last_ret;
 	uint64_t ren_us;
 	uint64_t dec_us;
+
+#ifdef __EMSCRIPTEN__
+	char **ems_q;
+	int ems_q_cnt;
+	int ems_q_cap;
+	int ems_q_idx;
+	char *ems_tmp_path;
+	int ems_idle_dirty;
+#endif
 };
+
+#ifdef __EMSCRIPTEN__
+static struct playpriv *ems_playpriv;
+#endif
 
 /* make PIXELART the default, since it looks *MUCH* better in fullscreen
  * (i.e. non-linear scaling).  Esp noticeable with the chessboard-pattern back-
@@ -361,6 +381,7 @@ static void shaders_reload(struct playpriv *p)
 		printf("\nreloaded %d/%d shaders\n", ok, p->shader_cnt);
 }
 
+#ifndef __EMSCRIPTEN__
 static uint64_t SDLCALL frame_timer_cb(void *userdata, SDL_TimerID id, uint64_t interval)
 {
 	struct playpriv *p = (struct playpriv *)userdata;
@@ -434,6 +455,28 @@ static void schedule_next_frame(struct playpriv *p)
 		p->frame_timer = SDL_AddTimerNS(delt_us * 1000ULL, frame_timer_cb, p);
 	}
 }
+#else
+/* Emscripten single-threaded builds drive pacing from SDL_AppIterate (rAF). */
+static void stop_frame_timer(struct playpriv *p)
+{
+	(void)p;
+}
+
+static void stop_drain_timer(struct playpriv *p)
+{
+	(void)p;
+}
+
+static void start_drain_timer(struct playpriv *p)
+{
+	(void)p;
+}
+
+static void schedule_next_frame(struct playpriv *p)
+{
+	(void)p;
+}
+#endif
 
 static void queue_audio(struct playpriv *p, const void *adata, uint32_t size)
 {
@@ -446,6 +489,7 @@ static void queue_audio(struct playpriv *p, const void *adata, uint32_t size)
 static void queue_video(struct playpriv *p, const struct sanframe *f)
 {
 	SDL_Palette *pal;
+	SDL_PixelFormat fmt;
 	uint16_t w, h;
 	int i, linesz;
 
@@ -468,12 +512,12 @@ static void queue_video(struct playpriv *p, const struct sanframe *f)
 		p->pxh = h;
 	}
 
-	if (!p->surf || p->surf->w != p->pxw || p->surf->h != p->pxh) {
+	fmt = f->pal ? SDL_PIXELFORMAT_INDEX8 : SDL_PIXELFORMAT_RGB565;
+	if (!p->surf || p->surf->w != p->pxw || p->surf->h != p->pxh ||
+	    p->surf->format != fmt) {
 		if (p->surf)
 			SDL_DestroySurface(p->surf);
-		p->surf = SDL_CreateSurface(p->pxw, p->pxh,
-					    f->pal ? SDL_PIXELFORMAT_INDEX8 :
-						     SDL_PIXELFORMAT_RGB565);
+		p->surf = SDL_CreateSurface(p->pxw, p->pxh, fmt);
 		if (!p->surf) {
 			p->err = 1106;
 			return;
@@ -807,24 +851,46 @@ static int render_frame(struct playpriv *p, int flip)
 	}
 
 	if (flip && p->have_newimg && p->surf) {
-		if (!p->tex || p->texw != p->pxw || p->texh != p->pxh) {
+		if (!p->tex || p->texw != p->pxw || p->texh != p->pxh ||
+		    p->texfmt != p->surf->format) {
 			if (p->tex)
 				SDL_DestroyTexture(p->tex);
 
+			p->tex_conv = 0;
 			p->tex = SDL_CreateTexture(p->ren, p->surf->format,
 						   SDL_TEXTUREACCESS_STREAMING,
 						   p->pxw, p->pxh);
+			if (!p->tex) {
+				p->tex = SDL_CreateTexture(p->ren,
+							   SDL_PIXELFORMAT_ABGR8888,
+							   SDL_TEXTUREACCESS_STREAMING,
+							   p->pxw, p->pxh);
+				p->tex_conv = 1;
+			}
 			if (!p->tex) {
 				p->err = 1103;
 				goto out;
 			}
 			p->texw = p->pxw;
 			p->texh = p->pxh;
+			p->texfmt = p->surf->format;
 		}
 
-		SDL_UpdateTexture(p->tex, NULL, p->surf->pixels, p->surf->pitch);
-		if (p->surf->format == SDL_PIXELFORMAT_INDEX8)
-			SDL_SetTexturePalette(p->tex, SDL_GetSurfacePalette(p->surf));
+		if (p->tex_conv) {
+			SDL_Surface *conv;
+
+			conv = SDL_ConvertSurface(p->surf, SDL_PIXELFORMAT_ABGR8888);
+			if (!conv) {
+				p->err = 1103;
+				goto out;
+			}
+			SDL_UpdateTexture(p->tex, NULL, conv->pixels, conv->pitch);
+			SDL_DestroySurface(conv);
+		} else {
+			SDL_UpdateTexture(p->tex, NULL, p->surf->pixels, p->surf->pitch);
+			if (p->surf->format == SDL_PIXELFORMAT_INDEX8)
+				SDL_SetTexturePalette(p->tex, SDL_GetSurfacePalette(p->surf));
+		}
 
 		p->have_newimg = 0;
 	}
@@ -978,6 +1044,34 @@ static int sio_read(void *ctx, void *dst, uint32_t size)
 	return FREAD(p->fhdl, dst, size) != (int64_t)size;
 }
 
+#ifdef __EMSCRIPTEN__
+
+
+static void ems_cleanup_tmp(struct playpriv *p)
+{
+	if (p->ems_tmp_path) {
+		unlink(p->ems_tmp_path);
+		SDL_free(p->ems_tmp_path);
+		p->ems_tmp_path = NULL;
+	}
+}
+
+static void ems_clear_queue(struct playpriv *p)
+{
+	int i;
+
+	for (i = p->ems_q_idx; i < p->ems_q_cnt; i++) {
+		if (p->ems_q[i]) {
+			unlink(p->ems_q[i]);
+			SDL_free(p->ems_q[i]);
+			p->ems_q[i] = NULL;
+		}
+	}
+	p->ems_q_cnt = 0;
+	p->ems_q_idx = 0;
+}
+#endif
+
 static void finish_current_file(struct playpriv *p)
 {
 	stop_frame_timer(p);
@@ -987,6 +1081,9 @@ static void finish_current_file(struct playpriv *p)
 		FCLOSE(p->fhdl);
 		p->fhdl = NULL;
 	}
+#ifdef __EMSCRIPTEN__
+	ems_cleanup_tmp(p);
+#endif
 
 	p->running = 0;
 
@@ -1012,6 +1109,7 @@ static void print_status(struct playpriv *p)
 	if (!p->verbose || !p->running)
 		return;
 
+#ifndef __EMSCRIPTEN__
 	format_status(p, buf, sizeof(buf));
 	printf("\33[2K\r");
 	if ((0 == p->dbg_con) && p->dbg_text && p->dbg_text[0]) {
@@ -1020,6 +1118,14 @@ static void print_status(struct playpriv *p)
 		printf("%s\n", p->dbg_text);
 	}
 	printf("%s", buf);
+#else
+	(void)buf;
+	if ((0 == p->dbg_con) && p->dbg_text && p->dbg_text[0]) {
+		p->dbg_con = 1;
+		printf("<<------------------------------------------------->>\n");
+		printf("%s\n", p->dbg_text);
+	}
+#endif
 	fflush(stdout);
 }
 
@@ -1124,6 +1230,89 @@ static void speedmode2(struct playpriv *p, const char *fn)
 	}
 }
 
+static int open_file(struct playpriv *p, char *fn, int is_ems_tmp)
+{
+	int ret;
+
+	p->fhdl = FOPEN(fn, "rb");
+	if (!p->fhdl) {
+		if (p->verbose)
+			printf("cannot open file %s\n", fn);
+		goto err_cleanup;
+	}
+
+	p->autopause = 0;
+	if (p->speedmode == 3) {
+		p->speedmode = 0;
+		p->autopause = 1;
+	}
+
+	if (!p->sdl_inited && p->speedmode < 2) {
+		ret = init_sdl(p);
+		if (ret) {
+			FCLOSE(p->fhdl);
+			p->fhdl = NULL;
+			if (is_ems_tmp) {
+#ifdef __EMSCRIPTEN__
+				unlink(fn);
+				SDL_free(fn);
+#endif
+			}
+			return -1;
+		}
+	}
+
+	ret = sandec_open(p->sanctx, &p->sio);
+	if (ret) {
+		if (p->verbose)
+			printf("SAN invalid: %d\n", ret);
+		FCLOSE(p->fhdl);
+		p->fhdl = NULL;
+		goto err_cleanup;
+	}
+
+	if (p->mortimermode) {
+		ret = sandec_set_params(p->sanctx, 768, 576, 1);
+		if (ret && p->verbose)
+			printf("Mortimer params failed: %d\n", ret);
+	}
+
+	if (p->speedmode == 2) {
+		speedmode2(p, fn);
+		goto err_cleanup;
+	}
+
+#ifdef __EMSCRIPTEN__
+	if (is_ems_tmp)
+		p->ems_tmp_path = fn;
+#else
+	(void)is_ems_tmp;
+#endif
+
+	p->err = 0;
+	p->have_newimg = 0;
+	p->frame_dur_us = 0;
+	p->running = 1;
+	p->paused = 0;
+	p->ptick_us = 0;
+	p->parserdone = 0;
+	p->ren_us = 0;
+	p->dec_us = 0;
+	p->next_disp_us = 0;
+
+	step_frame(p);
+	return (p->running || p->draining_audio) ? 1 : 0;
+
+err_cleanup:
+#ifdef __EMSCRIPTEN__
+	if (is_ems_tmp) {
+		unlink(fn);
+		SDL_free(fn);
+	}
+#endif
+	return 0;
+}
+
 static int open_next_file(struct playpriv *p)
 {
 	int ret, i;
@@ -1171,72 +1360,230 @@ static int open_next_file(struct playpriv *p)
 		}
 
 		fn = c;
-		p->fhdl = FOPEN(fn, "rb");
-		if (!p->fhdl) {
-			if (p->verbose)
-				printf("cannot open file %s\n", fn);
-			continue;
+		ret = open_file(p, fn, 0);
+		if (ret != 0)
+			return ret;
+	}
+
+#ifdef __EMSCRIPTEN__
+	while (p->ems_q_idx < p->ems_q_cnt) {
+		fn = p->ems_q[p->ems_q_idx];
+		p->ems_q[p->ems_q_idx++] = NULL;
+		ret = open_file(p, fn, 1);
+		if (ret != 0)
+			return ret;
+	}
+	if (p->ems_q_idx >= p->ems_q_cnt) {
+		p->ems_q_idx = 0;
+		p->ems_q_cnt = 0;
+	}
+#endif
+
+	return 0;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE void sanplay_unlock_audio(void)
+{
+	if (ems_playpriv && ems_playpriv->as)
+		SDL_ResumeAudioStreamDevice(ems_playpriv->as);
+}
+
+EMSCRIPTEN_KEEPALIVE int sanplay_enqueue_file(const char *path, int replace)
+{
+	struct playpriv *p = ems_playpriv;
+	char **nq;
+	char *dup;
+	int ncap;
+
+	if (!p || !path || !path[0])
+		return -1;
+
+	if (replace) {
+		if (p->as)
+			SDL_ClearAudioStream(p->as);
+		p->last_ret = SANDEC_OK;
+		p->draining_audio = 0;
+		if (p->running || p->fhdl)
+			finish_current_file(p);
+		ems_clear_queue(p);
+	}
+
+	if (p->ems_q_cnt >= p->ems_q_cap) {
+		ncap = p->ems_q_cap ? p->ems_q_cap * 2 : 8;
+		nq = (char **)SDL_realloc(p->ems_q, (size_t)ncap * sizeof(*nq));
+		if (!nq)
+			return -1;
+		p->ems_q = nq;
+		p->ems_q_cap = ncap;
+	}
+
+	dup = SDL_strdup(path);
+	if (!dup)
+		return -1;
+
+	p->ems_q[p->ems_q_cnt++] = dup;
+	if (p->as)
+		SDL_ResumeAudioStreamDevice(p->as);
+
+	return 0;
+}
+
+static void ems_poll_timers(struct playpriv *p)
+{
+	int64_t delt_us;
+
+	if (p->draining_audio) {
+		if (!p->as || SDL_GetAudioStreamQueued(p->as) == 0) {
+			p->draining_audio = 0;
+			if (p->verbose || p->last_ret > SANDEC_OK)
+				printf("\n%u/%u  %d\n",
+				       p->currfrme, p->maxfrme, p->last_ret);
 		}
+		return;
+	}
 
-		p->autopause = 0;
-		if (p->speedmode == 3) {
-			p->speedmode = 0;
-			p->autopause = 1;
+	if (!p->running)
+		return;
+
+	if (p->parserdone) {
+		if (p->speedmode) {
+			if (p->as)
+				SDL_ClearAudioStream(p->as);
+			finish_current_file(p);
+		} else if (!p->as || SDL_GetAudioStreamQueued(p->as) == 0) {
+			finish_current_file(p);
 		}
+		return;
+	}
 
-		if (!p->sdl_inited && p->speedmode < 2) {
-			ret = init_sdl(p);
-			if (ret) {
-				FCLOSE(p->fhdl);
-				p->fhdl = NULL;
-				return -1;
-			}
-		}
+	if (p->paused)
+		return;
 
-		ret = sandec_open(p->sanctx, &p->sio);
-		if (ret) {
-			if (p->verbose)
-				printf("SAN invalid: %d\n", ret);
-			FCLOSE(p->fhdl);
-			p->fhdl = NULL;
-			continue;
-		}
-
-		if (p->mortimermode) {
-			ret = sandec_set_params(p->sanctx, 768, 576, 1);
-			if (ret && p->verbose)
-				printf("Mortimer params failed: %d\n", ret);
-		}
-
-		if (p->speedmode == 2) {
-			speedmode2(p, fn);
-			continue;
-		}
-
-		p->err = 0;
-		p->have_newimg = 0;
-		p->frame_dur_us = 0;
-		p->running = 1;
-		p->paused = 0;
-		p->ptick_us = 0;
-		p->parserdone = 0;
-		p->ren_us = 0;
-		p->dec_us = 0;
-		p->next_disp_us = 0;
-
+	if (p->speedmode == 1) {
 		step_frame(p);
-		if (p->running || p->draining_audio)
-			return 1;
+		return;
+	}
+
+	delt_us = (int64_t)(p->next_disp_us - now_us()) -
+		  (int64_t)(p->ren_us + p->dec_us);
+	if (delt_us <= 4000) {
+		/* Avoid catch-up bursts after tab suspension */
+		if (delt_us < -500000)
+			p->next_disp_us = now_us();
+		step_frame(p);
+	}
+}
+
+static int ems_ensure_window(struct playpriv *p)
+{
+	if (!p->sdl_inited) {
+		if (init_sdl(p) != 0)
+			return -1;
+	}
+
+	if (!p->win) {
+		p->win = SDL_CreateWindow("SAN/ANIM Player", 640, 400,
+					  SDL_WINDOW_RESIZABLE);
+		if (!p->win)
+			return -1;
+		p->ren = SDL_CreateRenderer(p->win, NULL);
+		if (!p->ren) {
+			SDL_DestroyWindow(p->win);
+			p->win = NULL;
+			return -1;
+		}
+		p->winw = 640;
+		p->winh = 400;
 	}
 
 	return 0;
 }
+
+static void ems_render_idle(struct playpriv *p)
+{
+	if (!p->ren || p->tex)
+		return;
+
+	SDL_SetRenderLogicalPresentation(p->ren, 0, 0,
+					 SDL_LOGICAL_PRESENTATION_DISABLED);
+	SDL_SetRenderDrawColor(p->ren, 16, 16, 16, SDL_ALPHA_OPAQUE);
+	SDL_RenderClear(p->ren);
+	SDL_SetRenderDrawColor(p->ren, 224, 224, 224, SDL_ALPHA_OPAQUE);
+	SDL_RenderDebugText(p->ren, 16.0f, 16.0f, "SAN/ANIM Player in WASM");
+	SDL_RenderDebugText(p->ren, 16.0f, 36.0f, "Drop .san/.anm/.znm/.sad files onto this page");
+	SDL_RenderDebugText(p->ren, 16.0f, 52.0f, "or select files with the picker above.");
+	SDL_RenderDebugText(p->ren, 16.0f, 80.0f, "Keys: Space=Pause  .=Step  n=Next  q=Stop  f=Fullscreen");
+	SDL_RenderDebugText(p->ren, 16.0f, 96.0f, "      1-8=Scale  s=ScaleMode  r=Aspect  u=Status  g=Grid");
+	SDL_RenderPresent(p->ren);
+}
+
+EM_JS(void, ems_setup_file_ui, (void), {
+	if (typeof document === 'undefined' || window.__sanplay_ui_init)
+		return;
+	window.__sanplay_ui_init = true;
+	var seq = 0;
+
+	function handleFiles(fileList) {
+		if (!fileList || !fileList.length)
+			return;
+		var files = Array.prototype.slice.call(fileList);
+		var fs = Module['FS'];
+		Module['ccall']('sanplay_unlock_audio', null, [], []);
+		try { fs.mkdir('/tmp'); } catch (e) {}
+
+		Promise.all(files.map(function(f) {
+			return f.arrayBuffer().then(function(buf) {
+				return { name: f.name, data: new Uint8Array(buf) };
+			});
+		})).then(function(items) {
+			for (var i = 0; i < items.length; i++) {
+				var safe = items[i].name.replace(/[^a-zA-Z0-9._-]/g, '_');
+				var path = '/tmp/ems_' + (++seq) + '_' + safe;
+				fs.writeFile(path, items[i].data);
+				Module['ccall']('sanplay_enqueue_file', 'number',
+						['string', 'number'],
+						[path, i === 0 ? 1 : 0]);
+			}
+		});
+	}
+
+	var bar = document.createElement('div');
+	bar.style.cssText = 'text-align:center;margin:8px 0;font-family:monospace;';
+	var input = document.createElement('input');
+	input.type = 'file';
+	input.multiple = true;
+	input.accept = '.san,.anm,.znm,.sad';
+	input.addEventListener('change', function(e) {
+		handleFiles(e.target.files);
+		input.value = '';
+		input.blur();
+	});
+	bar.appendChild(input);
+
+	var canvas = Module['canvas'] || document.querySelector('canvas');
+	if (canvas && canvas.parentNode)
+		canvas.parentNode.insertBefore(bar, canvas);
+	else
+		document.body.insertBefore(bar, document.body.firstChild);
+
+	window.addEventListener('dragover', function(e) {
+		e.preventDefault();
+	});
+	window.addEventListener('drop', function(e) {
+		e.preventDefault();
+		if (e.dataTransfer && e.dataTransfer.files)
+			handleFiles(e.dataTransfer.files);
+	});
+})
+#endif	/* __EMSCRIPTEN__ */
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
 	struct playpriv *p;
 	int ret;
 
+#ifndef __EMSCRIPTEN__
 	if (argc < 2) {
 		printf("usage: %s [-f] [-v] [-s] [-C shader.glsl]... [-[0..3]] <file.san/.anm> [file2.san] ...\n",
 		       argv[0]);
@@ -1246,6 +1593,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 	}
 
 	SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "waitevent");
+#endif
 
 	p = (struct playpriv *)SDL_calloc(1, sizeof(*p));
 	if (!p)
@@ -1270,12 +1618,26 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
 	*appstate = p;
 
+#ifdef __EMSCRIPTEN__
+	p->verbose = 1;
+	ems_playpriv = p;
+	ems_setup_file_ui();
+#endif
+
 	/* Open the first file now so waitevent has an initial event (or exits in -2 mode) */
 	ret = open_next_file(p);
 	if (ret < 0)
 		return SDL_APP_FAILURE;
-	if (ret == 0)
+	if (ret == 0) {
+#ifdef __EMSCRIPTEN__
+		if (ems_ensure_window(p) != 0)
+			return SDL_APP_FAILURE;
+		p->ems_idle_dirty = 1;
+		return SDL_APP_CONTINUE;
+#else
 		return SDL_APP_SUCCESS;
+#endif
+	}
 
 	return SDL_APP_CONTINUE;
 }
@@ -1311,6 +1673,20 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 		}
 		return SDL_APP_CONTINUE;
 	}
+
+#ifdef __EMSCRIPTEN__
+	if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+		if (p->as && p->running && !p->paused)
+			SDL_ResumeAudioStreamDevice(p->as);
+	}
+	if (!p->running && event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+		if (p->tex)
+			render_frame(p, 0);
+		else
+			p->ems_idle_dirty = 1;
+		return SDL_APP_CONTINUE;
+	}
+#endif
 
 	if (!p->running)
 		return SDL_APP_CONTINUE;
@@ -1435,7 +1811,22 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 		} else if (ke->scancode == SDL_SCANCODE_Q) {
 			if (p->as)
 				SDL_ClearAudioStream(p->as);
+#ifdef __EMSCRIPTEN__
+			p->last_ret = SANDEC_OK;
+			p->draining_audio = 0;
+			finish_current_file(p);
+			ems_clear_queue(p);
+			if (p->tex) {
+				SDL_DestroyTexture(p->tex);
+				p->tex = NULL;
+				p->texw = 0;
+				p->texh = 0;
+			}
+			p->ems_idle_dirty = 1;
+			return SDL_APP_CONTINUE;
+#else
 			return SDL_APP_SUCCESS;
+#endif
 		} else if (ke->scancode == SDL_SCANCODE_F) {
 			/*
 			 * Queue fullscreen state change with SDL. Per SDL docs,
@@ -1574,12 +1965,25 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	struct playpriv *p = (struct playpriv *)appstate;
 	int ret;
 
+#ifdef __EMSCRIPTEN__
+	ems_poll_timers(p);
+#endif
+
 	if (!p->running && !p->draining_audio) {
 		ret = open_next_file(p);
 		if (ret < 0)
 			return SDL_APP_FAILURE;
-		if (ret == 0)
+		if (ret == 0) {
+#ifdef __EMSCRIPTEN__
+			if (p->ems_idle_dirty) {
+				ems_render_idle(p);
+				p->ems_idle_dirty = 0;
+			}
+			return SDL_APP_CONTINUE;
+#else
 			return SDL_APP_SUCCESS;
+#endif
+		}
 	}
 
 	return SDL_APP_CONTINUE;
@@ -1599,6 +2003,12 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 
 	if (p->fhdl)
 		FCLOSE(p->fhdl);
+#ifdef __EMSCRIPTEN__
+	ems_cleanup_tmp(p);
+	ems_clear_queue(p);
+	SDL_free(p->ems_q);
+	ems_playpriv = NULL;
+#endif
 	if (p->sanctx)
 		sandec_exit(&p->sanctx);
 	if (p->surf)
