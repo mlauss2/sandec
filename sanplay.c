@@ -46,6 +46,37 @@
 /* stack up 8 shaders */
 #define MAX_SHADERS	8
 
+#ifdef __EMSCRIPTEN__
+enum ems_toggle_id {
+	EMS_TOGGLE_PAUSE = 0,
+	EMS_TOGGLE_FULLSCREEN,
+	EMS_TOGGLE_INTERP,
+	EMS_TOGGLE_ANIMV1FULL,
+	EMS_TOGGLE_STATUS,
+	EMS_TOGGLE_STATUS_CORNER,
+	EMS_TOGGLE_GRID,
+	EMS_TOGGLE_GRID_CORNER,
+	EMS_TOGGLE_DBG,
+};
+
+enum ems_action_id {
+	EMS_ACT_STEP = 0,
+	EMS_ACT_NEXT,
+	EMS_ACT_STOP,
+};
+
+#define EMS_UI_PAUSED		(1U << 0)
+#define EMS_UI_FULLSCREEN	(1U << 1)
+#define EMS_UI_INTERP		(1U << 2)
+#define EMS_UI_ANIMV1FULL	(1U << 3)
+#define EMS_UI_STATUS		(1U << 4)
+#define EMS_UI_STATUS_CORNER	(1U << 5)
+#define EMS_UI_GRID		(1U << 6)
+#define EMS_UI_GRID_CORNER	(1U << 7)
+#define EMS_UI_DBG		(1U << 8)
+#define EMS_UI_RUNNING		(1U << 9)
+#endif
+
 struct shader_ubo {
 	float tex_w;
 	float tex_h;
@@ -159,12 +190,9 @@ struct playpriv {
 	int ems_q_idx;
 	char *ems_tmp_path;
 	int ems_idle_dirty;
+	uint32_t ems_ui_sig;
 #endif
 };
-
-#ifdef __EMSCRIPTEN__
-static struct playpriv *ems_playpriv;
-#endif
 
 /* make PIXELART the default, since it looks *MUCH* better in fullscreen
  * (i.e. non-linear scaling).  Esp noticeable with the chessboard-pattern back-
@@ -196,6 +224,139 @@ static const SDL_RendererLogicalPresentation rmodes[RMODES_CNT] = {
 	SDL_LOGICAL_PRESENTATION_DISABLED
 };
 static const char rmodes_c[RMODES_CNT] = { 'L', 'I', 'S', 'O', 'D' };
+
+static int render_frame(struct playpriv *p, int flip);
+
+#ifdef __EMSCRIPTEN__
+static struct playpriv *ems_playpriv;
+
+EM_JS(int, ems_is_fullscreen, (void), {
+	if (typeof document === 'undefined')
+		return 0;
+	return (document.fullscreenElement || document.webkitFullscreenElement) ? 1 : 0;
+})
+
+EM_JS(void, ems_enter_fullscreen, (void), {
+	var c = (typeof Module !== 'undefined' && Module['canvas']) ||
+		(typeof document !== 'undefined' && document.querySelector('canvas'));
+	if (!c)
+		return;
+	var fn = c.requestFullscreen || c.webkitRequestFullscreen;
+	if (fn) {
+		try {
+			var r = fn.call(c);
+			if (r && typeof r.catch === 'function')
+				r.catch(function() {});
+		} catch (e) {}
+	}
+})
+
+EM_JS(void, ems_exit_fullscreen, (void), {
+	if (typeof document === 'undefined')
+		return;
+	if (!document.fullscreenElement && !document.webkitFullscreenElement)
+		return;
+	var fn = document.exitFullscreen || document.webkitExitFullscreen;
+	if (fn) {
+		try {
+			var r = fn.call(document);
+			if (r && typeof r.catch === 'function')
+				r.catch(function() {});
+		} catch (e) {}
+	}
+})
+
+EM_JS(void, ems_js_sync_ui, (int flags, int scale, int smooth, int aspect), {
+	if (typeof window !== 'undefined' && typeof window.__sanplay_sync_ui === 'function')
+		window.__sanplay_sync_ui(flags, scale, smooth, aspect);
+})
+
+static void ems_sync_ui(struct playpriv *p)
+{
+	uint32_t flags = 0;
+	uint32_t sig;
+	int scale;
+
+	if (!p)
+		return;
+
+	if (p->paused)
+		flags |= EMS_UI_PAUSED;
+	if (p->fullscreen)
+		flags |= EMS_UI_FULLSCREEN;
+	if (p->sio.flags & SANDEC_FLAG_DO_FRAME_INTERPOLATION)
+		flags |= EMS_UI_INTERP;
+	if (p->animv1full)
+		flags |= EMS_UI_ANIMV1FULL;
+	if (p->status_on)
+		flags |= EMS_UI_STATUS;
+	if (p->status_corner)
+		flags |= EMS_UI_STATUS_CORNER;
+	if (p->grid_on)
+		flags |= EMS_UI_GRID;
+	if (p->grid_corner)
+		flags |= EMS_UI_GRID_CORNER;
+	if (p->dbg_on)
+		flags |= EMS_UI_DBG;
+	if (p->running)
+		flags |= EMS_UI_RUNNING;
+
+	scale = p->prevmult > 0 ? p->prevmult : 1;
+	sig = flags |
+	      ((uint32_t)(scale & 0xf) << 16) |
+	      ((uint32_t)(p->texsmooth & 0xf) << 20) |
+	      ((uint32_t)(p->renmode & 0xf) << 24);
+	if (sig == p->ems_ui_sig)
+		return;
+
+	p->ems_ui_sig = sig;
+	ems_js_sync_ui((int)flags, scale, p->texsmooth, p->renmode);
+}
+
+EM_JS(void, ems_js_set_status_line, (const char *str), {
+	if (typeof window !== 'undefined' &&
+		typeof window.__sanplay_set_status_line === 'function')
+		window.__sanplay_set_status_line(UTF8ToString(str));
+})
+
+#endif
+
+static void set_fullscreen(struct playpriv *p, int enable)
+{
+	if (!p->win)
+		return;
+
+#ifdef __EMSCRIPTEN__
+	if (enable) {
+		if (ems_is_fullscreen()) {
+			p->fullscreen = 1;
+			ems_sync_ui(p);
+			return;
+		}
+		if (SDL_GetWindowFlags(p->win) & SDL_WINDOW_FULLSCREEN)
+			SDL_SetWindowFullscreen(p->win, false);
+		if (!SDL_SetWindowFullscreen(p->win, true))
+			ems_enter_fullscreen();
+	} else {
+		SDL_SetWindowFullscreen(p->win, false);
+		ems_exit_fullscreen();
+		p->fullscreen = 0;
+		SDL_ShowCursor();
+		if (p->tex) {
+			p->nextmult = p->prevmult > 0 ? p->prevmult : 1;
+			render_frame(p, 0);
+		} else {
+			SDL_SetWindowSize(p->win, 640, 400);
+			p->winw = 640;
+			p->winh = 400;
+			p->ems_idle_dirty = 1;
+		}
+		ems_sync_ui(p);
+	}
+#else
+	SDL_SetWindowFullscreen(p->win, enable ? true : false);
+#endif
+}
 
 static inline uint64_t now_us(void)
 {
@@ -803,27 +964,19 @@ static int render_frame(struct playpriv *p, int flip)
 		p->winw = dispw;
 		p->winh = disph;
 		if (p->nextmult == 0)
-			p->nextmult = 1;
+			p->nextmult = p->prevmult > 0 ? p->prevmult : 1;
 		if (p->shader_cnt > 0)
 			shaders_load(p);
 	}
 
-	if (flip && (p->winw != dispw || p->winh != disph)) {
-		SDL_SetWindowSize(p->win, dispw, disph);
-		p->winw = dispw;
-		p->winh = disph;
-		if (p->nextmult == 0)
-			p->nextmult = p->fullscreen ? 0 : p->prevmult;
+	if (flip && (p->texw != dispw || p->texh != disph)) {
+		if (!p->fullscreen && p->nextmult == 0)
+			p->nextmult = p->prevmult > 0 ? p->prevmult : 1;
 	}
 
 	if (p->nextmult < 0) {
 		p->nextmult = 0;
-		if (!p->fullscreen) {
-			p->fullscreen = 1;
-		} else {
-			p->fullscreen = 0;
-			p->nextmult = p->prevmult;
-		}
+		set_fullscreen(p, 1);
 	}
 
 	if (p->nextmult > 0) {
@@ -832,13 +985,23 @@ static int render_frame(struct playpriv *p, int flip)
 		nh = disph * p->nextmult;
 		p->nextmult = 0;
 		if (p->fullscreen) {
-			SDL_SetWindowFullscreen(p->win, 0);
+			SDL_SetWindowFullscreen(p->win, false);
+#ifdef __EMSCRIPTEN__
+			ems_exit_fullscreen();
+			p->fullscreen = 0;
+			SDL_ShowCursor();
+			if (p->winw != nw || p->winh != nh) {
+				SDL_SetWindowSize(p->win, nw, nh);
+				p->winw = nw;
+				p->winh = nh;
+			}
+			ems_sync_ui(p);
+#else
 			p->fullscreen = 0;
 			/* SetWindowFullscreen() will trigger an event when done */
 			return 0;
-		}
-
-		if (p->winw != nw || p->winh != nh) {
+#endif
+		} else if (p->winw != nw || p->winh != nh) {
 			SDL_SetWindowSize(p->win, nw, nh);
 			p->winw = nw;
 			p->winh = nh;
@@ -999,6 +1162,9 @@ static int render_frame(struct playpriv *p, int flip)
 		if (p->autopause) {
 			p->paused = 1;
 			p->ptick_us = now_us();
+#ifdef __EMSCRIPTEN__
+			ems_sync_ui(p);
+#endif
 		}
 		if (p->as && p->paused == 0)
 			SDL_ResumeAudioStreamDevice(p->as);
@@ -1022,7 +1188,8 @@ static int init_sdl(struct playpriv *p)
 	p->ev_drain = p->ev_frame + 1;
 
 	SDL_SetHint(SDL_HINT_APP_NAME, "SAN/ANIM Player");
-	p->prevmult = 1;	/* force window redraw */
+	if (p->prevmult <= 0)
+		p->prevmult = 1;
 
 	spec.freq = SANDEC_AUDIO_SRATE;
 	spec.format = SDL_AUDIO_S16LE;
@@ -1045,8 +1212,6 @@ static int sio_read(void *ctx, void *dst, uint32_t size)
 }
 
 #ifdef __EMSCRIPTEN__
-
-
 static void ems_cleanup_tmp(struct playpriv *p)
 {
 	if (p->ems_tmp_path) {
@@ -1094,22 +1259,29 @@ static void finish_current_file(struct playpriv *p)
 		if (SDL_GetAudioStreamQueued(p->as) != 0) {
 			p->draining_audio = 1;
 			start_drain_timer(p);
+#ifdef __EMSCRIPTEN__
+			ems_sync_ui(p);
+#endif
 			return;
 		}
 	}
 
 	if (p->verbose || p->last_ret > SANDEC_OK)
 		printf("\n%u/%u  %d\n", p->currfrme, p->maxfrme, p->last_ret);
+
+#ifdef __EMSCRIPTEN__
+	ems_sync_ui(p);
+#endif
 }
 
 static void print_status(struct playpriv *p)
 {
 	char buf[160];
 
+#ifndef __EMSCRIPTEN__
 	if (!p->verbose || !p->running)
 		return;
 
-#ifndef __EMSCRIPTEN__
 	format_status(p, buf, sizeof(buf));
 	printf("\33[2K\r");
 	if ((0 == p->dbg_con) && p->dbg_text && p->dbg_text[0]) {
@@ -1118,15 +1290,14 @@ static void print_status(struct playpriv *p)
 		printf("%s\n", p->dbg_text);
 	}
 	printf("%s", buf);
-#else
-	(void)buf;
-	if ((0 == p->dbg_con) && p->dbg_text && p->dbg_text[0]) {
-		p->dbg_con = 1;
-		printf("<<------------------------------------------------->>\n");
-		printf("%s\n", p->dbg_text);
-	}
-#endif
 	fflush(stdout);
+#else
+	if (!p->running)
+		return;
+
+	format_status(p, buf, sizeof(buf));
+	ems_js_set_status_line(buf);
+#endif
 }
 
 static void step_frame(struct playpriv *p)
@@ -1301,6 +1472,9 @@ static int open_file(struct playpriv *p, char *fn, int is_ems_tmp)
 	p->next_disp_us = 0;
 
 	step_frame(p);
+#ifdef __EMSCRIPTEN__
+	ems_sync_ui(p);
+#endif
 	return (p->running || p->draining_audio) ? 1 : 0;
 
 err_cleanup:
@@ -1389,6 +1563,44 @@ EMSCRIPTEN_KEEPALIVE void sanplay_unlock_audio(void)
 		SDL_ResumeAudioStreamDevice(ems_playpriv->as);
 }
 
+EMSCRIPTEN_KEEPALIVE void sanplay_on_fullscreen_change(int is_fs)
+{
+	struct playpriv *p = ems_playpriv;
+
+	if (!p)
+		return;
+
+	is_fs = is_fs ? 1 : 0;
+	if (!is_fs && p->win)
+		SDL_SetWindowFullscreen(p->win, false);
+
+	if (p->fullscreen == is_fs) {
+		ems_sync_ui(p);
+		return;
+	}
+
+	p->fullscreen = is_fs;
+	if (is_fs) {
+		p->mouse_valid = 0;
+		SDL_HideCursor();
+		if (p->tex)
+			render_frame(p, 0);
+	} else {
+		SDL_ShowCursor();
+		if (p->tex) {
+			p->nextmult = p->prevmult > 0 ? p->prevmult : 1;
+			render_frame(p, 0);
+		} else if (p->win) {
+			SDL_SetWindowSize(p->win, 640, 400);
+			p->winw = 640;
+			p->winh = 400;
+			p->ems_idle_dirty = 1;
+		}
+	}
+
+	ems_sync_ui(p);
+}
+
 EMSCRIPTEN_KEEPALIVE int sanplay_enqueue_file(const char *path, int replace)
 {
 	struct playpriv *p = ems_playpriv;
@@ -1427,6 +1639,205 @@ EMSCRIPTEN_KEEPALIVE int sanplay_enqueue_file(const char *path, int replace)
 		SDL_ResumeAudioStreamDevice(p->as);
 
 	return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE void sanplay_set_scale(int mult)
+{
+	struct playpriv *p = ems_playpriv;
+	int ret;
+
+	if (!p || mult < 1 || mult > 8)
+		return;
+
+	p->prevmult = mult;
+	p->nextmult = mult;
+	if (p->tex) {
+		ret = render_frame(p, 0);
+		if (ret) {
+			p->last_ret = ret;
+			finish_current_file(p);
+		}
+	} else if (p->fullscreen || ems_is_fullscreen()) {
+		set_fullscreen(p, 0);
+	}
+	ems_sync_ui(p);
+}
+
+EMSCRIPTEN_KEEPALIVE void sanplay_set_texsmooth(int mode)
+{
+	struct playpriv *p = ems_playpriv;
+	int ret;
+
+	if (!p || mode < 0 || mode >= SMODES_CNT)
+		return;
+
+	p->texsmooth = mode;
+	if (p->tex) {
+		ret = render_frame(p, 0);
+		if (ret) {
+			p->last_ret = ret;
+			finish_current_file(p);
+		}
+	}
+	ems_sync_ui(p);
+}
+
+EMSCRIPTEN_KEEPALIVE void sanplay_set_renmode(int mode)
+{
+	struct playpriv *p = ems_playpriv;
+	int ret;
+
+	if (!p || mode < 0 || mode >= RMODES_CNT)
+		return;
+
+	p->renmode = mode;
+	if (p->tex) {
+		ret = render_frame(p, 0);
+		if (ret) {
+			p->last_ret = ret;
+			finish_current_file(p);
+		}
+	}
+	ems_sync_ui(p);
+}
+
+EMSCRIPTEN_KEEPALIVE void sanplay_set_toggle(int id, int val)
+{
+	struct playpriv *p = ems_playpriv;
+	int ret, redraw = 0;
+
+	if (!p)
+		return;
+
+	val = val ? 1 : 0;
+
+	switch (id) {
+	case EMS_TOGGLE_PAUSE:
+		if (!p->running || p->speedmode >= 1)
+			break;
+		if (val) {
+			if (!p->paused) {
+				p->paused = 1;
+				p->autopause = 0;
+				stop_frame_timer(p);
+				if (p->as)
+					SDL_PauseAudioStreamDevice(p->as);
+				p->ptick_us = now_us();
+			}
+		} else {
+			if (p->paused) {
+				p->paused = 0;
+				p->autopause = 0;
+				p->next_disp_us += now_us() - p->ptick_us;
+				if (p->as)
+					SDL_ResumeAudioStreamDevice(p->as);
+				schedule_next_frame(p);
+			}
+		}
+		break;
+	case EMS_TOGGLE_FULLSCREEN:
+		set_fullscreen(p, val);
+		return;
+	case EMS_TOGGLE_INTERP:
+		if (val)
+			p->sio.flags |= SANDEC_FLAG_DO_FRAME_INTERPOLATION;
+		else
+			p->sio.flags &= ~SANDEC_FLAG_DO_FRAME_INTERPOLATION;
+		if (p->status_on)
+			redraw = 1;
+		break;
+	case EMS_TOGGLE_ANIMV1FULL:
+		p->animv1full = val;
+		break;
+	case EMS_TOGGLE_STATUS:
+		p->status_on = val;
+		redraw = 1;
+		break;
+	case EMS_TOGGLE_STATUS_CORNER:
+		p->status_corner = val;
+		if (p->status_on)
+			redraw = 1;
+		break;
+	case EMS_TOGGLE_GRID:
+		p->grid_on = val;
+		if (p->grid_on && p->dbg_on)
+			p->dbg_color = (p->grid_color + 1) % 5;
+		redraw = 1;
+		break;
+	case EMS_TOGGLE_GRID_CORNER:
+		p->grid_corner = val;
+		if (p->grid_on)
+			redraw = 1;
+		break;
+	case EMS_TOGGLE_DBG:
+		p->dbg_on = val;
+		if (p->grid_on && p->dbg_on)
+			p->dbg_color = (p->grid_color + 1) % 5;
+		redraw = 1;
+		break;
+	default:
+		return;
+	}
+
+	if (redraw && p->tex) {
+		ret = render_frame(p, 0);
+		if (ret) {
+			p->last_ret = ret;
+			finish_current_file(p);
+		}
+	}
+	ems_sync_ui(p);
+}
+
+EMSCRIPTEN_KEEPALIVE void sanplay_action(int id)
+{
+	struct playpriv *p = ems_playpriv;
+
+	if (!p)
+		return;
+
+	switch (id) {
+	case EMS_ACT_STEP:
+		if (!p->running)
+			break;
+		p->autopause = 1;
+		if (p->paused) {
+			p->paused = 0;
+			p->next_disp_us += now_us() - p->ptick_us;
+			if (p->as)
+				SDL_ResumeAudioStreamDevice(p->as);
+			schedule_next_frame(p);
+		}
+		break;
+	case EMS_ACT_NEXT:
+		if (!p->running)
+			break;
+		if (p->as)
+			SDL_ClearAudioStream(p->as);
+		finish_current_file(p);
+		break;
+	case EMS_ACT_STOP:
+		if (p->as)
+			SDL_ClearAudioStream(p->as);
+		p->last_ret = SANDEC_OK;
+		p->draining_audio = 0;
+		finish_current_file(p);
+		ems_clear_queue(p);
+		if (p->tex) {
+			SDL_DestroyTexture(p->tex);
+			p->tex = NULL;
+			p->texw = 0;
+			p->texh = 0;
+		}
+		if (p->fullscreen || ems_is_fullscreen())
+			set_fullscreen(p, 0);
+		p->ems_idle_dirty = 1;
+		break;
+	default:
+		return;
+	}
+
+	ems_sync_ui(p);
 }
 
 static void ems_poll_timers(struct playpriv *p)
@@ -1510,13 +1921,31 @@ static void ems_render_idle(struct playpriv *p)
 	SDL_SetRenderDrawColor(p->ren, 16, 16, 16, SDL_ALPHA_OPAQUE);
 	SDL_RenderClear(p->ren);
 	SDL_SetRenderDrawColor(p->ren, 224, 224, 224, SDL_ALPHA_OPAQUE);
-	SDL_RenderDebugText(p->ren, 16.0f, 16.0f, "SAN/ANIM Player in WASM");
-	SDL_RenderDebugText(p->ren, 16.0f, 36.0f, "Drop .san/.anm/.znm/.sad files onto this page");
-	SDL_RenderDebugText(p->ren, 16.0f, 52.0f, "or select files with the picker above.");
-	SDL_RenderDebugText(p->ren, 16.0f, 80.0f, "Keys: Space=Pause  .=Step  n=Next  q=Stop  f=Fullscreen");
-	SDL_RenderDebugText(p->ren, 16.0f, 96.0f, "      1-8=Scale  s=ScaleMode  r=Aspect  u=Status  g=Grid");
+	SDL_RenderDebugText(p->ren, 16.0f, 16.0f, "SAN/ANIM Player (WebAssembly)");
+	SDL_RenderDebugText(p->ren, 16.0f, 36.0f,
+			    "Drop .san/.anm/.znm/.sad files onto this page");
+	SDL_RenderDebugText(p->ren, 16.0f, 52.0f,
+			    "or select files with the button above.");
 	SDL_RenderPresent(p->ren);
 }
+
+EM_JS(void, ems_setup_fullscreen_hook, (void), {
+	if (typeof document === 'undefined' || window.__sanplay_fs_hook)
+		return;
+	window.__sanplay_fs_hook = true;
+
+	function onFsChange() {
+		var isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+		if (typeof Module !== 'undefined' && Module['ccall']) {
+			Module['ccall']('sanplay_on_fullscreen_change', null,
+					['number'], [isFs ? 1 : 0]);
+		}
+	}
+
+	document.addEventListener('fullscreenchange', onFsChange);
+	document.addEventListener('webkitfullscreenchange', onFsChange);
+	document.addEventListener('fullscreenerror', onFsChange);
+})
 
 EM_JS(void, ems_setup_file_ui, (void), {
 	if (typeof document === 'undefined' || window.__sanplay_ui_init)
@@ -1609,6 +2038,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 	p->argc = argc;
 	p->argv = argv;
 	p->arg_idx = 1;
+	p->prevmult = 1;
 	p->dbg_color = 4;
 	p->status_color = 4;
 
@@ -1620,7 +2050,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 
 #ifdef __EMSCRIPTEN__
 	p->verbose = 1;
+	p->ems_ui_sig = ~0U;
 	ems_playpriv = p;
+	ems_setup_fullscreen_hook();
 	ems_setup_file_ui();
 #endif
 
@@ -1633,12 +2065,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 		if (ems_ensure_window(p) != 0)
 			return SDL_APP_FAILURE;
 		p->ems_idle_dirty = 1;
+		ems_sync_ui(p);
 		return SDL_APP_CONTINUE;
 #else
 		return SDL_APP_SUCCESS;
 #endif
 	}
 
+#ifdef __EMSCRIPTEN__
+	ems_sync_ui(p);
+#endif
 	return SDL_APP_CONTINUE;
 }
 
@@ -1674,6 +2110,36 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 		return SDL_APP_CONTINUE;
 	}
 
+	if (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+	    event->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+		int is_fs = (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN);
+
+		p->fullscreen = is_fs;
+		if (is_fs) {
+			p->mouse_valid = 0;
+			SDL_HideCursor();
+		} else {
+			p->nextmult = p->prevmult > 0 ? p->prevmult : 1;
+			SDL_ShowCursor();
+		}
+		if (p->tex) {
+			ret = render_frame(p, 0);
+			if (ret) {
+				p->last_ret = ret;
+				finish_current_file(p);
+				return SDL_APP_CONTINUE;
+			}
+		}
+#ifdef __EMSCRIPTEN__
+		else if (!p->running) {
+			p->ems_idle_dirty = 1;
+		}
+		ems_sync_ui(p);
+#endif
+		print_status(p);
+		return SDL_APP_CONTINUE;
+	}
+
 #ifdef __EMSCRIPTEN__
 	if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
 		if (p->as && p->running && !p->paused)
@@ -1688,8 +2154,20 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 	}
 #endif
 
-	if (!p->running)
+	if (!p->running) {
+		if (event->type == SDL_EVENT_KEY_DOWN) {
+			ke = (SDL_KeyboardEvent *)event;
+			if (ke->down && ke->repeat == 0 &&
+			    ke->scancode == SDL_SCANCODE_F && p->win) {
+#ifdef __EMSCRIPTEN__
+				set_fullscreen(p, !ems_is_fullscreen());
+#else
+				set_fullscreen(p, !p->fullscreen);
+#endif
+			}
+		}
 		return SDL_APP_CONTINUE;
+	}
 
 	if (p->ev_frame && event->type == p->ev_frame) {
 		if (event->user.code != p->timer_gen || p->paused || p->parserdone)
@@ -1700,24 +2178,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 		return SDL_APP_CONTINUE;
 	}
 
-	if (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
-	    event->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
-		/* Act on the fullscreen state change on next frame */
-		p->nextmult = -1;
-		ret = render_frame(p, 0);
-		if (ret) {
-			p->last_ret = ret;
-			finish_current_file(p);
-			return SDL_APP_CONTINUE;
-		}
-		if (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN) {
-			p->mouse_valid = 0;
-			SDL_HideCursor();
-		} else {
-			SDL_ShowCursor();
-		}
-		print_status(p);
-	} else if (event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+	if (event->type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
 		if (p->mouse_valid) {
 			p->mouse_valid = 0;
 			print_status(p);
@@ -1812,17 +2273,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 			if (p->as)
 				SDL_ClearAudioStream(p->as);
 #ifdef __EMSCRIPTEN__
-			p->last_ret = SANDEC_OK;
-			p->draining_audio = 0;
-			finish_current_file(p);
-			ems_clear_queue(p);
-			if (p->tex) {
-				SDL_DestroyTexture(p->tex);
-				p->tex = NULL;
-				p->texw = 0;
-				p->texh = 0;
-			}
-			p->ems_idle_dirty = 1;
+			sanplay_action(EMS_ACT_STOP);
 			return SDL_APP_CONTINUE;
 #else
 			return SDL_APP_SUCCESS;
@@ -1833,8 +2284,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 			 * this may be denied by the windowing system, otherwise
 			 * a window state change event will be triggered.
 			 */
-			if (p->win)
-				SDL_SetWindowFullscreen(p->win, !p->fullscreen);
+#ifdef __EMSCRIPTEN__
+			set_fullscreen(p, !ems_is_fullscreen());
+#else
+			set_fullscreen(p, !p->fullscreen);
+#endif
 		} else if (ke->scancode >= SDL_SCANCODE_1 &&
 			   ke->scancode <= SDL_SCANCODE_8) {
 			p->nextmult = ke->scancode - SDL_SCANCODE_1 + 1;
@@ -1845,6 +2299,8 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 			}
 		} else if (ke->scancode == SDL_SCANCODE_I) {
 			p->sio.flags ^= SANDEC_FLAG_DO_FRAME_INTERPOLATION;
+			if (p->status_on)
+				render_frame(p, 0);
 		} else if (ke->scancode == SDL_SCANCODE_L) {
 			p->animv1full ^= 1;
 		} else if (ke->scancode == SDL_SCANCODE_S) {
@@ -1954,6 +2410,9 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 				finish_current_file(p);
 			}
 		}
+#ifdef __EMSCRIPTEN__
+		ems_sync_ui(p);
+#endif
 		print_status(p);
 	}
 
@@ -1975,10 +2434,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 			return SDL_APP_FAILURE;
 		if (ret == 0) {
 #ifdef __EMSCRIPTEN__
+			if (p->fullscreen || ems_is_fullscreen())
+				set_fullscreen(p, 0);
 			if (p->ems_idle_dirty) {
 				ems_render_idle(p);
 				p->ems_idle_dirty = 0;
 			}
+			ems_sync_ui(p);
 			return SDL_APP_CONTINUE;
 #else
 			return SDL_APP_SUCCESS;

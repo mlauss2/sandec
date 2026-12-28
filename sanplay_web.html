@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SAN/ANIM Player</title>
+<title>SMUSH SAN/ANIM Player</title>
 <style>
 	:root {
 		--bg: #121418;
@@ -46,31 +46,69 @@
 	}
 	.toolbar-left {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
 	}
 	.title {
 		font-weight: 600;
 		font-family: var(--mono);
 		letter-spacing: 0.03em;
+		margin-right: 4px;
 	}
 	.status {
 		font-size: 12px;
 		font-family: var(--mono);
 		color: var(--muted);
 	}
-	.btn {
+	.btn, select.ctrl-sel {
 		background: #252b36;
 		color: var(--text);
 		border: 1px solid var(--border);
 		border-radius: 4px;
-		padding: 5px 10px;
-		font-size: 13px;
+		padding: 5px 9px;
+		font-size: 12px;
 		font-family: var(--mono);
 		cursor: pointer;
 	}
-	.btn:hover { border-color: var(--accent); }
+	.btn:hover, select.ctrl-sel:hover { border-color: var(--accent); }
 	#file-input { display: none; }
+	.controls {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 10px 14px;
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		font-family: var(--mono);
+		font-size: 12px;
+	}
+	.ctrl-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px 16px;
+	}
+	.ctrl-field {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--muted);
+	}
+	.ctrl-chk {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		color: var(--text);
+		cursor: pointer;
+		user-select: none;
+	}
+	.ctrl-chk input[type="checkbox"] {
+		accent-color: var(--accent);
+		cursor: pointer;
+		margin: 0;
+	}
 	.stage {
 		display: flex;
 		justify-content: center;
@@ -93,13 +131,18 @@
 		outline: none;
 		image-rendering: pixelated;
 	}
-	.grid {
-		display: grid;
-		grid-template-columns: 1.5fr 1fr;
-		gap: 12px;
-	}
-	@media (max-width: 780px) {
-		.grid { grid-template-columns: 1fr; }
+	.status-line {
+		padding: 7px 12px;
+		background: #0e1014;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		color: var(--text);
+		font-family: var(--mono);
+		font-size: 12px;
+		line-height: 1.4;
+		min-height: calc(1.4em + 16px);
+		white-space: pre;
+		overflow-x: auto;
 	}
 	.box {
 		display: flex;
@@ -121,7 +164,7 @@
 	}
 	textarea.pane {
 		width: 100%;
-		height: 240px;
+		height: 200px;
 		margin: 0;
 		padding: 10px;
 		border: 0;
@@ -136,56 +179,84 @@
 		overflow-wrap: normal;
 		overflow-x: auto;
 	}
-	textarea#keys {
-		color: #b8c2d1;
-	}
 </style>
 </head>
 <body>
 <div class="wrap">
 	<div class="toolbar">
 		<div class="toolbar-left">
-			<span class="title">SAN/ANIM Player WASM</span>
+			<span class="title">SMUSH ANM/SAN/SNM Player WASM</span>
 			<label class="btn" for="file-input">Open .san/.anm/.znm/.sad</label>
 			<input id="file-input" type="file" multiple accept=".san,.anm,.znm,.sad">
+			<button id="btn-step" class="btn" type="button" title="Single-step frame (.)">Step (.)</button>
+			<button id="btn-next" class="btn" type="button" title="Next file in queue (N)">Next (N)</button>
+			<button id="btn-stop" class="btn" type="button" title="Stop and clear queue (Q)">Stop (Q)</button>
 		</div>
 		<span id="status" class="status">Loading WASM...</span>
+	</div>
+
+	<div class="controls">
+		<div class="ctrl-row">
+			<label class="ctrl-field">
+				<span>Scale (1-8):</span>
+				<select id="sel-scale" class="ctrl-sel">
+					<option value="1">1x</option>
+					<option value="2">2x</option>
+					<option value="3">3x</option>
+					<option value="4">4x</option>
+					<option value="5">5x</option>
+					<option value="6">6x</option>
+					<option value="7">7x</option>
+					<option value="8">8x</option>
+				</select>
+			</label>
+
+			<label class="ctrl-field">
+				<span>Smoothing (S):</span>
+				<select id="sel-smooth" class="ctrl-sel">
+					<option value="0">PixelArt (P)</option>
+					<option value="1">Nearest (N)</option>
+					<option value="2">Linear (L)</option>
+				</select>
+			</label>
+
+			<label class="ctrl-field">
+				<span>Aspect (R):</span>
+				<select id="sel-aspect" class="ctrl-sel">
+					<option value="0">Letterbox (L)</option>
+					<option value="1">Integer Scale (I)</option>
+					<option value="2">Stretch (S)</option>
+					<option value="3">Overscan (O)</option>
+					<option value="4">Disabled (D)</option>
+				</select>
+			</label>
+		</div>
+
+		<div class="ctrl-row">
+			<label class="ctrl-chk"><input id="chk-pause" type="checkbox">Pause (Space)</label>
+			<label class="ctrl-chk"><input id="chk-fs" type="checkbox">Fullscreen (F)</label>
+			<label class="ctrl-chk"><input id="chk-interp" type="checkbox">Interpolate (I)</label>
+			<label class="ctrl-chk"><input id="chk-animv1" type="checkbox">ANIMv1 384x242 (L)</label>
+			<label class="ctrl-chk"><input id="chk-status" type="checkbox">Status (U)</label>
+			<label class="ctrl-chk"><input id="chk-status-top" type="checkbox">Status top (Z)</label>
+			<label class="ctrl-chk"><input id="chk-grid" type="checkbox">Grid (G)</label>
+			<label class="ctrl-chk"><input id="chk-grid-tl" type="checkbox">Grid top-left (H)</label>
+			<label class="ctrl-chk"><input id="chk-dbg" type="checkbox">Debug text (D)</label>
+		</div>
 	</div>
 
 	<div id="stage" class="stage">
 		<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 	</div>
 
-	<div class="grid">
-		<div class="box">
-			<div class="box-hdr">
-				<span>stdout / stderr</span>
-				<button id="clear-log" class="btn" type="button">Clear</button>
-			</div>
-			<textarea id="console" class="pane" readonly spellcheck="false"></textarea>
-		</div>
+	<div id="status-line" class="status-line" aria-live="off"></div>
 
-		<div class="box">
-			<div class="box-hdr">
-				<span>Supported Keys (click canvas to focus)</span>
-			</div>
-			<textarea id="keys" class="pane" readonly spellcheck="false">Space        Pause / resume
-.            Single-step frame (autopause)
-N            Next file in queue
-Q            Stop playback and clear queue
-F            Toggle fullscreen
-1 - 8        Window scale multiplier (1x..8x)
-S            Cycle scale mode (PixelArt / Nearest / Linear)
-R / Shift+R  Cycle aspect presentation mode
-I            Toggle frame interpolation
-L            Toggle 384x242 full vs 320x200 crop (ANIMv1)
-U / Shift+U  Toggle status overlay / cycle color
-Z            Toggle status overlay corner
-G / Shift+G  Toggle pixel grid / cycle color
-H            Toggle pixel grid corner alignment
-D / Shift+D  Toggle frame debug text / cycle color
-Up / Down    Scroll debug text overlay</textarea>
+	<div class="box">
+		<div class="box-hdr">
+			<span>stdout / stderr</span>
+			<button id="clear-log" class="btn" type="button">Clear</button>
 		</div>
+		<textarea id="console" class="pane" readonly spellcheck="false"></textarea>
 	</div>
 </div>
 
@@ -201,9 +272,28 @@ window.__sanplay_ui_init = true;
 	var canvas = document.getElementById('canvas');
 	var stage = document.getElementById('stage');
 	var fileInput = document.getElementById('file-input');
+	var statusLineEl = document.getElementById('status-line');
 	var logEl = document.getElementById('console');
 	var clearBtn = document.getElementById('clear-log');
 	var statusEl = document.getElementById('status');
+
+	var selScale = document.getElementById('sel-scale');
+	var selSmooth = document.getElementById('sel-smooth');
+	var selAspect = document.getElementById('sel-aspect');
+
+	var chkPause = document.getElementById('chk-pause');
+	var chkFs = document.getElementById('chk-fs');
+	var chkInterp = document.getElementById('chk-interp');
+	var chkAnimv1 = document.getElementById('chk-animv1');
+	var chkStatus = document.getElementById('chk-status');
+	var chkStatusTop = document.getElementById('chk-status-top');
+	var chkGrid = document.getElementById('chk-grid');
+	var chkGridTl = document.getElementById('chk-grid-tl');
+	var chkDbg = document.getElementById('chk-dbg');
+
+	var btnStep = document.getElementById('btn-step');
+	var btnNext = document.getElementById('btn-next');
+	var btnStop = document.getElementById('btn-stop');
 
 	function appendLog(line, prefix) {
 		var txt = (prefix ? prefix + line : line) + '\n';
@@ -217,6 +307,76 @@ window.__sanplay_ui_init = true;
 	function focusCanvas() {
 		canvas.focus({ preventScroll: true });
 	}
+
+	window.__sanplay_set_status_line = function(text) {
+		statusLineEl.textContent = text;
+	};
+
+	window.__sanplay_sync_ui = function(flags, scale, smooth, aspect) {
+		chkPause.checked     = !!(flags & (1 << 0));
+		chkFs.checked        = !!(flags & (1 << 1));
+		chkInterp.checked    = !!(flags & (1 << 2));
+		chkAnimv1.checked    = !!(flags & (1 << 3));
+		chkStatus.checked    = !!(flags & (1 << 4));
+		chkStatusTop.checked = !!(flags & (1 << 5));
+		chkGrid.checked      = !!(flags & (1 << 6));
+		chkGridTl.checked    = !!(flags & (1 << 7));
+		chkDbg.checked       = !!(flags & (1 << 8));
+
+		selScale.value  = String(scale);
+		selSmooth.value = String(smooth);
+		selAspect.value = String(aspect);
+	};
+
+	function bindSelect(el, fnName) {
+		el.addEventListener('change', function() {
+			if (runtimeReady) {
+				Module['ccall'](fnName, null, ['number'], [parseInt(el.value, 10)]);
+			}
+			el.blur();
+			focusCanvas();
+		});
+	}
+
+	function bindToggle(el, toggleId) {
+		el.addEventListener('change', function() {
+			if (runtimeReady) {
+				Module['ccall']('sanplay_set_toggle', null,
+						['number', 'number'],
+						[toggleId, el.checked ? 1 : 0]);
+			}
+			el.blur();
+			focusCanvas();
+		});
+	}
+
+	function bindAction(el, actId) {
+		el.addEventListener('click', function() {
+			if (runtimeReady) {
+				Module['ccall']('sanplay_action', null, ['number'], [actId]);
+			}
+			el.blur();
+			focusCanvas();
+		});
+	}
+
+	bindSelect(selScale,  'sanplay_set_scale');
+	bindSelect(selSmooth, 'sanplay_set_texsmooth');
+	bindSelect(selAspect, 'sanplay_set_renmode');
+
+	bindToggle(chkPause,     0);
+	bindToggle(chkFs,        1);
+	bindToggle(chkInterp,    2);
+	bindToggle(chkAnimv1,    3);
+	bindToggle(chkStatus,    4);
+	bindToggle(chkStatusTop, 5);
+	bindToggle(chkGrid,      6);
+	bindToggle(chkGridTl,    7);
+	bindToggle(chkDbg,       8);
+
+	bindAction(btnStep, 0);
+	bindAction(btnNext, 1);
+	bindAction(btnStop, 2);
 
 	function loadFiles(fileList) {
 		if (!fileList || !fileList.length)
