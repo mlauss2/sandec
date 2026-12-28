@@ -2,7 +2,7 @@ name: Build and deploy WASM player
 
 on:
   push:
-    branches: [main emscripten]
+    branches: [main, emscripten]
   workflow_dispatch:
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
       - name: Build sanplay (Emscripten)
         run: |
           source /tmp/emsdk/emsdk_env.sh
-          make EMSCRIPTEN=1 ZLIB=1 EMS_OUT=index.html
+          make EMSCRIPTEN=1 ZLIB=1 EMS_OUT=index.html EMS_SHELL=sanplay_web.html
           mkdir -p _site
           cp index.html index.js index.wasm _site/
 
