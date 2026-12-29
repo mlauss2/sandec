@@ -56,14 +56,15 @@ Give it a try at   https://mlauss2.github.io/sandec/
   - optional: have Zlib
   - optional: have shaderc (shared lib)
   - run "make" with the following options:
-    - SANDEC_DEBUG=1	enable per-frame information from the decoder
-    - SHADERC=1		enable shader support
-    - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files)
+    - SANDEC_DEBUG=1	enable per-frame information from the decoder.
+    - SHADERC=1		enable shader support.
+    - ZLIB=1		enable Zlib support (for e.g. Force Commander .ZNM files, or any  gzip-compressed anm/san/sad file).
     - DEBUG=1		build with debugging-friendly cflags
+    - EMSCRIPTEN=1	build WASM player (no SHADERC support yet) instead of desktop app.
     - make targets:
       - help		option list
       - pgo		make a PGO build (GCC, clang), need test corpus in vids/ subdirectory (.anm, .san, .sad files)
-      - perfcomp		makes a performance comparison between vanilla and PGO builds (Linux only, uses "perf", tested on x86 only).
+      - perfcomp	makes a performance comparison between vanilla and PGO builds (Linux only, uses "perf", tested on x86 only).
 
 # Use:
 - sanplay [-f] [-v] [-s] [-[0..3]] [-m] [-C shader.glsl] [-C shader2.glsl ...] <file1.san/anm> [file2.san] [file3.san]...
@@ -91,5 +92,11 @@ Give it a try at   https://mlauss2.github.io/sandec/
   - VMSK: basically FADE for RA2+; it's in the RA2 code but never encountered in any SAN file.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
+- WebAssembly/Emscripten port:
+  - no shader support yet, looking into it.
+  - no PiP, might not be possible.
+  - fullscreen / scale-mode might be wonky, and dependent on browser window size.
+  - not all of the SDL3 texture smoothing modes might work.
+  - not all of the "desktop" app features might ever work.
 
-20261228
+20261229
