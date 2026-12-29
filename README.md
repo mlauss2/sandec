@@ -1,6 +1,9 @@
 Single-file A/V decoder library for LucasArts SAN/SMUSH movie files,
 with an SDL3-based player application to demonstrate library use.
 
+There's an experimental WASM/emscripten port in the "emscripten" branch,
+Give it a try at   https://mlauss2.github.io/sandec/
+
 # What works:
 - Linux/Unix.
   - Windows untested, but should build.
@@ -89,4 +92,4 @@ with an SDL3-based player application to demonstrate library use.
   - GAME/GAM2: RA1 game progress feedback.
   - RAW!/SBL /SBL2/Crea: Raw PCM/VOC file support, it's in the code but not used in any ANM/SAN file.
 
-20261227
+20261228
